@@ -35,6 +35,7 @@ export const PatientDashboard: React.FC = () => {
   // Dynamic API Doctors List
   const [doctorsList, setDoctorsList] = useState<DoctorProfile[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState<boolean>(false);
+  const [doctorsError, setDoctorsError] = useState<string | null>(null);
 
   // Dynamic Patient Appointments & Prescriptions (NO HARDCODED DUMMY DATA)
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -47,13 +48,19 @@ export const PatientDashboard: React.FC = () => {
   const [reason, setReason] = useState("");
   const [bookingSuccess, setBookingSuccess] = useState("");
 
+  const todayDate = new Date().toISOString().split("T")[0];
+  const selectedDoctorObj = doctorsList.find((doc) => doc.doctor_name === selectedDoctor);
+
   const fetchDoctors = useCallback(async () => {
     setIsLoadingDoctors(true);
+    setDoctorsError(null);
     try {
       const data = await adminService.getDoctorData();
       setDoctorsList(data || []);
     } catch (err) {
-      console.warn("Failed to fetch doctors list:", getApiErrorMessage(err));
+      const msg = getApiErrorMessage(err);
+      console.warn("Failed to fetch doctors list:", msg);
+      setDoctorsError(msg);
     } finally {
       setIsLoadingDoctors(false);
     }
@@ -72,10 +79,12 @@ export const PatientDashboard: React.FC = () => {
     e.preventDefault();
     if (!selectedDoctor || !appointmentDate || !appointmentTime) return;
 
+    const matchedDoctor = doctorsList.find((doc) => doc.doctor_name === selectedDoctor);
+
     const newApt: Appointment = {
       id: `APT-${Math.floor(1000 + Math.random() * 9000)}`,
       doctorName: selectedDoctor,
-      speciality: "Specialist",
+      speciality: matchedDoctor?.doctor_type || "Specialist",
       date: appointmentDate,
       time: appointmentTime,
       status: "Confirmed",
@@ -182,6 +191,34 @@ export const PatientDashboard: React.FC = () => {
 
         {/* Main Workspace Content */}
         <main className="dashboard-main">
+          {/* Patient Welcome Banner */}
+          <div className="patient-hero-banner">
+            <div className="patient-hero-text">
+              <span className="patient-hero-eyebrow">Patient Care Hub</span>
+              <h1>Welcome back, @{effectiveUsername || "patient"}</h1>
+              <p>
+                Schedule OPD consultations, track upcoming visits, and review
+                your digital prescriptions in one place.
+              </p>
+            </div>
+            <div className="patient-hero-actions">
+              <button
+                type="button"
+                className="patient-primary-cta"
+                onClick={() => setActiveTab("book")}
+              >
+                + Book OPD Visit
+              </button>
+              <button
+                type="button"
+                className="patient-secondary-cta"
+                onClick={() => setActiveTab("doctors")}
+              >
+                Browse Doctors ({doctorsList.length})
+              </button>
+            </div>
+          </div>
+
           {/* Top Metrics Cards */}
           <div className="stats-grid">
             <div className="stat-card blue">
@@ -277,82 +314,189 @@ export const PatientDashboard: React.FC = () => {
 
           {/* Tab 2: Book New Appointment */}
           {activeTab === "book" && (
-            <section className="dashboard-section form-section">
-              <div>
-                <h3>Book OPD Appointment Slot</h3>
-                <div className="tab-account-badge">
-                  📅 Booking For Account: <strong>@{effectiveUsername || "patient"}</strong>
+            <section className="dashboard-section patient-book-section">
+              <div className="section-header booking-section-header">
+                <div>
+                  <h3>Book OPD Appointment Slot</h3>
+                  <div className="tab-account-badge">
+                    📅 Booking For Account: <strong>@{effectiveUsername || "patient"}</strong>
+                  </div>
                 </div>
+                <button
+                  type="button"
+                  className="patient-link-btn"
+                  onClick={() => setActiveTab("doctors")}
+                >
+                  View Full Doctors Directory →
+                </button>
               </div>
 
               {bookingSuccess && (
-                <div className="alert-banner success-alert">
+                <div className="alert-banner success-alert" role="status" aria-live="polite">
                   ✅ {bookingSuccess}
                 </div>
               )}
 
-              <form onSubmit={handleBookAppointment} className="prescription-form">
-                <div className="form-group">
-                  <label>Select Specialist Doctor</label>
-                  <select
-                    value={selectedDoctor}
-                    onChange={(e) => setSelectedDoctor(e.target.value)}
-                    required
-                  >
-                    <option value="" disabled>Select Doctor from Database</option>
-                    {doctorsList.length === 0 ? (
-                      <option value="Dr. Specialist">General OPD Practitioner</option>
-                    ) : (
-                      doctorsList.map((doc) => (
-                        <option key={doc.id} value={doc.doctor_name}>
-                          {doc.doctor_name} ({doc.doctor_type} - ₹{doc.consultation_fee})
-                        </option>
-                      ))
-                    )}
-                  </select>
-                </div>
-
-                <div className="form-row">
+              <div className="booking-layout">
+                <form onSubmit={handleBookAppointment} className="prescription-form booking-form-card">
                   <div className="form-group">
-                    <label>Preferred Date</label>
-                    <input
-                      type="date"
-                      value={appointmentDate}
-                      onChange={(e) => setAppointmentDate(e.target.value)}
+                    <label htmlFor="patient-doctor-select">
+                      Select Specialist Doctor <span className="required-star" aria-hidden="true">*</span>
+                    </label>
+                    <select
+                      id="patient-doctor-select"
+                      name="doctor"
+                      value={selectedDoctor}
+                      onChange={(e) => setSelectedDoctor(e.target.value)}
+                      disabled={isLoadingDoctors}
                       required
+                    >
+                      <option value="" disabled>
+                        {isLoadingDoctors
+                          ? "Loading doctors from database..."
+                          : doctorsList.length === 0
+                          ? "No doctors found in database"
+                          : "Choose a specialist doctor"}
+                      </option>
+                      {doctorsList.map((doc) => (
+                        <option key={doc.id} value={doc.doctor_name}>
+                          {doc.doctor_name} ({doc.doctor_type}
+                          {doc.consultation_fee > 0 ? ` - ₹${doc.consultation_fee}` : ""})
+                        </option>
+                      ))}
+                    </select>
+                    {doctorsError && (
+                      <div className="doctors-error-inline" role="alert">
+                        <span>Failed to load doctors: {doctorsError}</span>
+                        <button
+                          type="button"
+                          onClick={fetchDoctors}
+                          className="retry-inline-btn"
+                        >
+                          Retry
+                        </button>
+                      </div>
+                    )}
+                  </div>
+
+                  {selectedDoctorObj && (
+                    <div className="selected-doctor-preview">
+                      <div className="selected-doc-avatar" aria-hidden="true">
+                        {selectedDoctorObj.doctor_name.charAt(0).toUpperCase()}
+                      </div>
+                      <div className="selected-doc-meta">
+                        <div className="selected-doc-top">
+                          <strong>{selectedDoctorObj.doctor_name}</strong>
+                          <span className="pill-tag role-doctor">{selectedDoctorObj.doctor_type}</span>
+                        </div>
+                        <div className="selected-doc-sub">
+                          <span>{selectedDoctorObj.experience_years} yrs exp</span>
+                          <span>•</span>
+                          <span>
+                            {selectedDoctorObj.consultation_fee > 0
+                              ? `₹${selectedDoctorObj.consultation_fee} fee`
+                              : "Standard OPD fee"}
+                          </span>
+                          <span>•</span>
+                          <span className={selectedDoctorObj.availability_status === "available" ? "doc-avail-ok" : "doc-avail-off"}>
+                            {selectedDoctorObj.availability_status}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label htmlFor="patient-apt-date">
+                        Preferred Date <span className="required-star" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="patient-apt-date"
+                        name="appointmentDate"
+                        type="date"
+                        min={todayDate}
+                        value={appointmentDate}
+                        onChange={(e) => setAppointmentDate(e.target.value)}
+                        required
+                      />
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="patient-apt-time">
+                        Time Slot <span className="required-star" aria-hidden="true">*</span>
+                      </label>
+                      <select
+                        id="patient-apt-time"
+                        name="appointmentTime"
+                        value={appointmentTime}
+                        onChange={(e) => setAppointmentTime(e.target.value)}
+                        required
+                      >
+                        <option value="" disabled>Select Time Slot</option>
+                        <option value="09:30 AM">09:30 AM - Morning Slot</option>
+                        <option value="11:00 AM">11:00 AM - Morning Slot</option>
+                        <option value="02:30 PM">02:30 PM - Afternoon Slot</option>
+                        <option value="04:30 PM">04:30 PM - Evening Slot</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="patient-apt-reason">Health Concern / Reason for Visit</label>
+                    <textarea
+                      id="patient-apt-reason"
+                      name="reason"
+                      rows={3}
+                      placeholder="Briefly describe your symptoms, duration, or reason for consultation..."
+                      value={reason}
+                      onChange={(e) => setReason(e.target.value)}
                     />
                   </div>
 
-                  <div className="form-group">
-                    <label>Time Slot</label>
-                    <select
-                      value={appointmentTime}
-                      onChange={(e) => setAppointmentTime(e.target.value)}
-                      required
-                    >
-                      <option value="" disabled>Select Time Slot</option>
-                      <option value="09:30 AM">09:30 AM - Morning Slot</option>
-                      <option value="11:00 AM">11:00 AM - Morning Slot</option>
-                      <option value="02:30 PM">02:30 PM - Afternoon Slot</option>
-                      <option value="04:30 PM">04:30 PM - Evening Slot</option>
-                    </select>
+                  <div className="booking-form-actions">
+                    <button type="submit" className="submit-presc-btn booking-submit-btn">
+                      Confirm Booking
+                    </button>
                   </div>
-                </div>
+                </form>
 
-                <div className="form-group">
-                  <label>Health Concern / Reason for Visit</label>
-                  <textarea
-                    rows={3}
-                    placeholder="Briefly describe your symptoms or reason for visit..."
-                    value={reason}
-                    onChange={(e) => setReason(e.target.value)}
-                  />
-                </div>
+                <aside className="booking-summary-panel" aria-label="Appointment summary">
+                  <h4>Visit Summary</h4>
+                  <p className="summary-subtitle">Review your OPD booking details before confirming.</p>
 
-                <button type="submit" className="submit-presc-btn">
-                  Confirm Booking
-                </button>
-              </form>
+                  <div className="summary-list">
+                    <div className="summary-row">
+                      <span>Patient</span>
+                      <strong>@{effectiveUsername || "patient"}</strong>
+                    </div>
+                    <div className="summary-row">
+                      <span>Doctor</span>
+                      <strong>{selectedDoctor || "Not selected"}</strong>
+                    </div>
+                    <div className="summary-row">
+                      <span>Speciality</span>
+                      <strong>{selectedDoctorObj?.doctor_type || "—"}</strong>
+                    </div>
+                    <div className="summary-row">
+                      <span>Date</span>
+                      <strong>{appointmentDate || "Not selected"}</strong>
+                    </div>
+                    <div className="summary-row">
+                      <span>Time Slot</span>
+                      <strong>{appointmentTime || "Not selected"}</strong>
+                    </div>
+                    <div className="summary-row">
+                      <span>Location</span>
+                      <strong>Main OPD Wing</strong>
+                    </div>
+                  </div>
+
+                  <div className="summary-note">
+                    <strong>Arrival Tip:</strong> Please arrive 10 minutes early with any prior reports. For urgent care, call <strong>1800-123-9999</strong>.
+                  </div>
+                </aside>
+              </div>
             </section>
           )}
 
