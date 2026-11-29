@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "./Login.css";
 import { useLoginMutation } from "../hooks/useAuthQueries";
@@ -18,6 +18,31 @@ interface ForgotFormErrors {
   role?: string;
   fullName?: string;
   email?: string;
+}
+
+const PORTAL_HIGHLIGHTS = [
+  { role: "Doctor", label: "Clinical & Schedule", badgeClass: "doctor" },
+  { role: "Patient", label: "Appointments & Care", badgeClass: "patient" },
+  { role: "Reception", label: "Front Desk & Triage", badgeClass: "reception" },
+  { role: "Admin", label: "Hospital Operations", badgeClass: "admin" },
+] as const;
+
+function EyeIcon({ visible }: { visible: boolean }) {
+  if (visible) {
+    return (
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94" />
+        <path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19" />
+        <line x1="1" y1="1" x2="23" y2="23" />
+      </svg>
+    );
+  }
+  return (
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+      <circle cx="12" cy="12" r="3" />
+    </svg>
+  );
 }
 
 function Login() {
@@ -41,6 +66,13 @@ function Login() {
   const [forgotPending, setForgotPending] = useState(false);
   const [forgotSuccessMsg, setForgotSuccessMsg] = useState("");
 
+  // Refs for routing focus to first invalid control on submit
+  const usernameRef = useRef<HTMLInputElement>(null);
+  const passwordRef = useRef<HTMLInputElement>(null);
+  const forgotRoleRef = useRef<HTMLSelectElement>(null);
+  const forgotFullNameRef = useRef<HTMLInputElement>(null);
+  const forgotEmailRef = useRef<HTMLInputElement>(null);
+
   const loginMutation = useLoginMutation();
 
   useEffect(() => {
@@ -50,7 +82,6 @@ function Login() {
     }
   }, [isAuthenticated, user, navigate]);
 
-  // Login Form Validation
   const validateLoginForm = (): boolean => {
     const errors: LoginFormErrors = {};
     if (!username.trim()) {
@@ -63,10 +94,16 @@ function Login() {
     }
 
     setFormErrors(errors);
+
+    if (errors.username) {
+      usernameRef.current?.focus();
+    } else if (errors.password) {
+      passwordRef.current?.focus();
+    }
+
     return Object.keys(errors).length === 0;
   };
 
-  // Forgot Password 3-Field Form Validation
   const validateForgotForm = (): boolean => {
     const errors: ForgotFormErrors = {};
     if (!forgotRole) {
@@ -82,6 +119,15 @@ function Login() {
     }
 
     setForgotErrors(errors);
+
+    if (errors.role) {
+      forgotRoleRef.current?.focus();
+    } else if (errors.fullName) {
+      forgotFullNameRef.current?.focus();
+    } else if (errors.email) {
+      forgotEmailRef.current?.focus();
+    }
+
     return Object.keys(errors).length === 0;
   };
 
@@ -139,13 +185,22 @@ function Login() {
   return (
     <div className="login-page">
       {/* Left Branding Panel */}
-      <div className="login-left">
-        <div className="brand">
-          <img src={logoImg} alt="Hospital CRM Logo" style={{ height: "42px", width: "auto", objectFit: "contain", borderRadius: "6px" }} />
-          <span>Hospital CRM</span>
+      <aside className="login-left">
+        <div className="login-left-top">
+          <Link to="/" className="brand">
+            <img src={logoImg} alt="Hospital CRM Logo" className="brand-logo" />
+            <div className="brand-text">
+              <span className="brand-name">Hospital CRM</span>
+              <span className="brand-tagline">Healthcare Management</span>
+            </div>
+          </Link>
+          <Link to="/" className="back-home-link">
+            ← Home
+          </Link>
         </div>
 
         <div className="welcome-content">
+          <div className="login-hero-badge">🏥 Trusted Healthcare Management</div>
           <h1>
             Manage your practice.
             <br />
@@ -153,42 +208,71 @@ function Login() {
           </h1>
 
           <p>
-            A simple and powerful CRM designed to help doctors and healthcare
-            teams manage patients, appointments, and daily operations.
+            A unified CRM built for modern hospitals — coordinate doctors,
+            patients, appointments, and front-desk operations in one secure
+            workspace.
           </p>
+
+          <div className="portal-grid" aria-label="Supported hospital portals">
+            {PORTAL_HIGHLIGHTS.map((item) => (
+              <div key={item.role} className="portal-chip">
+                <span className={`portal-dot ${item.badgeClass}`} aria-hidden="true" />
+                <div className="portal-chip-text">
+                  <strong>{item.role}</strong>
+                  <span>{item.label}</span>
+                </div>
+              </div>
+            ))}
+          </div>
         </div>
 
-        <div className="left-footer">© 2026 Hospital CRM</div>
-      </div>
+        <div className="left-footer">
+          <span>© 2026 Hospital CRM</span>
+          <span className="footer-sep" aria-hidden="true">•</span>
+          <span>Secure Clinical Portal</span>
+        </div>
+      </aside>
 
-      {/* Right Form Card */}
-      <div className="login-right">
+      {/* Right Form Panel */}
+      <main className="login-right">
         <div className="login-card">
-          <div className="mobile-brand">
-            <img src={logoImg} alt="Hospital CRM Logo" style={{ height: "36px", width: "auto", objectFit: "contain", borderRadius: "6px" }} />
-            <span>Hospital CRM</span>
+          <div className="mobile-header">
+            <Link to="/" className="mobile-brand">
+              <img src={logoImg} alt="Hospital CRM Logo" className="brand-logo mobile" />
+              <div className="brand-text">
+                <span className="brand-name dark">Hospital CRM</span>
+                <span className="brand-tagline">Healthcare Management</span>
+              </div>
+            </Link>
+            <Link to="/" className="mobile-home-link">
+              Home
+            </Link>
           </div>
 
           {viewMode === "login" ? (
             <>
               <div className="login-heading">
-                <h2>Welcome back</h2>
-                <p>Login to your account to continue</p>
+                <span className="portal-pill">Staff &amp; Patient Portal</span>
+                <h2 id="login-form-title">Welcome back</h2>
+                <p>Sign in with your Hospital CRM credentials to continue</p>
               </div>
 
-              {/* Global API Error Alert Banner */}
               {errorMessage && (
-                <div className="alert-banner error" role="alert">
-                  <span>⚠️</span>
+                <div className="alert-banner error" role="alert" aria-live="polite">
+                  <span className="alert-icon" aria-hidden="true">⚠️</span>
                   <div>{errorMessage}</div>
                 </div>
               )}
 
-              <form onSubmit={handleLogin} noValidate>
+              <form onSubmit={handleLogin} aria-labelledby="login-form-title" noValidate>
                 <div className="form-group">
-                  <label htmlFor="username">Username</label>
+                  <label htmlFor="username">
+                    Username <span className="required-mark" aria-hidden="true">*</span>
+                  </label>
                   <input
+                    ref={usernameRef}
                     id="username"
+                    name="username"
                     type="text"
                     placeholder="Enter your username"
                     value={username}
@@ -201,15 +285,26 @@ function Login() {
                     className={formErrors.username ? "input-error" : ""}
                     disabled={loginMutation.isPending}
                     autoComplete="username"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    required
+                    aria-invalid={Boolean(formErrors.username)}
+                    aria-describedby={formErrors.username ? "username-error" : undefined}
                   />
                   {formErrors.username && (
-                    <span className="field-error">{formErrors.username}</span>
+                    <span id="username-error" className="field-error" role="alert">
+                      {formErrors.username}
+                    </span>
                   )}
                 </div>
 
                 <div className="form-group">
                   <div className="form-group-header">
-                    <label htmlFor="password">Password</label>
+                    <label htmlFor="password">
+                      Password <span className="required-mark" aria-hidden="true">*</span>
+                    </label>
                     <button
                       type="button"
                       className="forgot-password-link"
@@ -224,7 +319,9 @@ function Login() {
 
                   <div className="password-input-wrapper">
                     <input
+                      ref={passwordRef}
                       id="password"
+                      name="password"
                       type={showPassword ? "text" : "password"}
                       placeholder="Enter your password"
                       value={password}
@@ -237,18 +334,26 @@ function Login() {
                       className={formErrors.password ? "input-error" : ""}
                       disabled={loginMutation.isPending}
                       autoComplete="current-password"
+                      enterKeyHint="done"
+                      required
+                      aria-invalid={Boolean(formErrors.password)}
+                      aria-describedby={formErrors.password ? "password-error" : undefined}
                     />
                     <button
                       type="button"
                       className="toggle-password-btn"
-                      onClick={() => setShowPassword(!showPassword)}
-                      tabIndex={-1}
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      aria-pressed={showPassword}
+                      aria-label={showPassword ? "Hide password" : "Show password"}
                     >
-                      {showPassword ? "Hide" : "Show"}
+                      <EyeIcon visible={showPassword} />
+                      <span>{showPassword ? "Hide" : "Show"}</span>
                     </button>
                   </div>
                   {formErrors.password && (
-                    <span className="field-error">{formErrors.password}</span>
+                    <span id="password-error" className="field-error" role="alert">
+                      {formErrors.password}
+                    </span>
                   )}
                 </div>
 
@@ -259,47 +364,55 @@ function Login() {
                 >
                   {loginMutation.isPending ? (
                     <>
-                      <span className="spinner" />
-                      <span>Logging in...</span>
+                      <span className="spinner" aria-hidden="true" />
+                      <span>Signing in...</span>
                     </>
                   ) : (
-                    "Login"
+                    "Sign In"
                   )}
                 </button>
               </form>
 
+              <div className="card-divider" aria-hidden="true" />
+
               <p className="signup-text">
-                Don't have an account?
-                <Link to="/signup"> Sign Up</Link>
+                New to Hospital CRM?{" "}
+                <Link to="/signup">Create an account</Link>
               </p>
             </>
           ) : (
             /* Forgot Username / Password Mode */
             <>
               <div className="login-heading">
-                <h2>Account Recovery</h2>
-                <p>Provide your account details to recover Username or Password</p>
+                <span className="portal-pill">Account Recovery</span>
+                <h2 id="recovery-form-title">Recover your access</h2>
+                <p>Provide your registered details to recover your Username or Password</p>
               </div>
 
               {forgotSuccessMsg ? (
-                <div className="recovery-success-box">
-                  <h3>✅ Instructions Sent</h3>
+                <div className="recovery-success-box" role="status" aria-live="polite">
+                  <div className="recovery-success-icon" aria-hidden="true">✓</div>
+                  <h3>Instructions Sent</h3>
                   <p>{forgotSuccessMsg}</p>
                   <button
                     type="button"
                     className="login-button"
                     onClick={() => setViewMode("login")}
                   >
-                    Back to Login
+                    Back to Sign In
                   </button>
                 </div>
               ) : (
-                <form onSubmit={handleForgotPasswordSubmit} noValidate>
+                <form onSubmit={handleForgotPasswordSubmit} aria-labelledby="recovery-form-title" noValidate>
                   {/* Field 1: Role Dropdown */}
                   <div className="form-group">
-                    <label htmlFor="forgot-role">1. Select Account Role</label>
+                    <label htmlFor="forgot-role">
+                      Account Role <span className="required-mark" aria-hidden="true">*</span>
+                    </label>
                     <select
+                      ref={forgotRoleRef}
                       id="forgot-role"
+                      name="role"
                       value={forgotRole}
                       onChange={(e) => {
                         setForgotRole(e.target.value as UserRole);
@@ -309,6 +422,9 @@ function Login() {
                       }}
                       className={forgotErrors.role ? "input-error" : ""}
                       disabled={forgotPending}
+                      required
+                      aria-invalid={Boolean(forgotErrors.role)}
+                      aria-describedby={forgotErrors.role ? "forgot-role-error" : undefined}
                     >
                       <option value="" disabled>
                         Select your role
@@ -318,15 +434,21 @@ function Login() {
                       <option value="receptionist">Receptionist</option>
                     </select>
                     {forgotErrors.role && (
-                      <span className="field-error">{forgotErrors.role}</span>
+                      <span id="forgot-role-error" className="field-error" role="alert">
+                        {forgotErrors.role}
+                      </span>
                     )}
                   </div>
 
                   {/* Field 2: Full Name Input */}
                   <div className="form-group">
-                    <label htmlFor="forgot-fullname">2. Full Name</label>
+                    <label htmlFor="forgot-fullname">
+                      Full Name <span className="required-mark" aria-hidden="true">*</span>
+                    </label>
                     <input
+                      ref={forgotFullNameRef}
                       id="forgot-fullname"
+                      name="fullname"
                       type="text"
                       placeholder="Enter your registered full name"
                       value={forgotFullName}
@@ -338,17 +460,28 @@ function Login() {
                       }}
                       className={forgotErrors.fullName ? "input-error" : ""}
                       disabled={forgotPending}
+                      autoComplete="name"
+                      enterKeyHint="next"
+                      required
+                      aria-invalid={Boolean(forgotErrors.fullName)}
+                      aria-describedby={forgotErrors.fullName ? "forgot-fullname-error" : undefined}
                     />
                     {forgotErrors.fullName && (
-                      <span className="field-error">{forgotErrors.fullName}</span>
+                      <span id="forgot-fullname-error" className="field-error" role="alert">
+                        {forgotErrors.fullName}
+                      </span>
                     )}
                   </div>
 
                   {/* Field 3: Email Input */}
                   <div className="form-group">
-                    <label htmlFor="forgot-email">3. Email Address (Mail)</label>
+                    <label htmlFor="forgot-email">
+                      Email Address <span className="required-mark" aria-hidden="true">*</span>
+                    </label>
                     <input
+                      ref={forgotEmailRef}
                       id="forgot-email"
+                      name="email"
                       type="email"
                       placeholder="name@example.com"
                       value={forgotEmail}
@@ -360,9 +493,17 @@ function Login() {
                       }}
                       className={forgotErrors.email ? "input-error" : ""}
                       disabled={forgotPending}
+                      autoComplete="email"
+                      spellCheck={false}
+                      enterKeyHint="done"
+                      required
+                      aria-invalid={Boolean(forgotErrors.email)}
+                      aria-describedby={forgotErrors.email ? "forgot-email-error" : undefined}
                     />
                     {forgotErrors.email && (
-                      <span className="field-error">{forgotErrors.email}</span>
+                      <span id="forgot-email-error" className="field-error" role="alert">
+                        {forgotErrors.email}
+                      </span>
                     )}
                   </div>
 
@@ -373,7 +514,7 @@ function Login() {
                   >
                     {forgotPending ? (
                       <>
-                        <span className="spinner" />
+                        <span className="spinner" aria-hidden="true" />
                         <span>Recovering Account...</span>
                       </>
                     ) : (
@@ -387,14 +528,14 @@ function Login() {
                     onClick={() => setViewMode("login")}
                     disabled={forgotPending}
                   >
-                    ← Back to Login
+                    ← Back to Sign In
                   </button>
                 </form>
               )}
             </>
           )}
         </div>
-      </div>
+      </main>
     </div>
   );
 }

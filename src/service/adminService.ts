@@ -57,7 +57,7 @@ export const adminService = {
 
   /**
    * Fetch Doctor Profile / Data List
-   * Endpoint: GET /api/v1/doctor/data (fallback: /api/v1/doctor/profile, /api/v1/doctors/data)
+   * Endpoint: GET /api/v1/doctor/data (fallback: /api/v1/doctor/profile, /api/v1/doctors/data, /api/v1/users/doctors)
    */
   getDoctorData: async (userId?: number | string): Promise<DoctorProfile[]> => {
     const params = userId ? { user_id: userId } : {};
@@ -71,16 +71,40 @@ export const adminService = {
         const response = await api.get<GetDoctorDataResponse>("/api/v1/doctor/profile", { params });
         rawData = response.data;
       } catch {
-        const response = await api.get<GetDoctorDataResponse>("/api/v1/doctors/data", { params });
-        rawData = response.data;
+        try {
+          const response = await api.get<GetDoctorDataResponse>("/api/v1/doctors/data", { params });
+          rawData = response.data;
+        } catch {
+          rawData = null;
+        }
       }
     }
 
-    if (!rawData || !rawData.data) return [];
-    if (Array.isArray(rawData.data)) {
-      return rawData.data;
+    let doctors: DoctorProfile[] = [];
+    if (Array.isArray(rawData)) {
+      doctors = rawData;
+    } else if (rawData?.data) {
+      doctors = Array.isArray(rawData.data) ? rawData.data : [rawData.data];
     }
-    return [rawData.data];
+
+    if (doctors.length > 0 || userId) {
+      return doctors;
+    }
+
+    // Fallback to /api/v1/users/doctors if doctor_profiles is empty
+    const userDoctors = await adminService.getAllDoctors();
+    return userDoctors
+      .filter((u) => !u.status || (u.status.toLowerCase() !== "deactivate" && u.status.toLowerCase() !== "disable"))
+      .map((u) => ({
+        id: u.id,
+        user_id: u.id,
+        doctor_name: u.name || u.username,
+        experience_years: 0,
+        doctor_type: "general_physician",
+        consultation_fee: 0,
+        doctor_abilities: "",
+        availability_status: "available",
+      }));
   },
 
   /**

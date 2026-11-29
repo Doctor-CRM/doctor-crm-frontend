@@ -2,11 +2,388 @@
   background: var(--danger-bg);
   color: var(--danger-text);
   padding: 6px 14px;
-  border-radius: 8px;
+  border-radius: 9999px;
   border: 1px solid var(--danger-border);
   font-size: 13px;
+  font-weight: 500;
 }
 
+/* ==========================================================================
+   PATIENT HERO BANNER
+   ========================================================================== */
+.patient-theme .patient-hero-banner {
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 65%, #0f172a 100%);
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 24px 28px;
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+}
+
+.patient-theme .patient-hero-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.25);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  padding: 3px 10px;
+  border-radius: 9999px;
+  margin-bottom: 10px;
+}
+
+.patient-theme .patient-hero-text h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  color: #ffffff;
+}
+
+.patient-theme .patient-hero-text p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: #cbd5e1;
+  max-width: 560px;
+}
+
+.patient-theme .patient-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.patient-theme .patient-primary-cta {
+  padding: 11px 18px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-hover));
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.38);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.patient-theme .patient-primary-cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.48);
+}
+
+.patient-theme .patient-secondary-cta {
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.patient-theme .patient-secondary-cta:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(148, 163, 184, 0.6);
+}
+
+/* ==========================================================================
+   METRIC CARDS & SECTIONS POLISH
+   ========================================================================== */
+.patient-theme .stat-card {
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.patient-theme .stat-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 8px 20px rgba(15, 23, 42, 0.07);
+}
+
+.patient-theme .dashboard-section {
+  border-radius: 14px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.04);
+}
+
+/* ==========================================================================
+   BOOKING WORKSPACE & FORM
+   ========================================================================== */
+.patient-theme .patient-book-section {
+  max-width: 100%;
+}
+
+.patient-theme .booking-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 20px;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--border-color);
+}
+
+.patient-theme .patient-link-btn {
+  background: var(--primary-light);
+  color: var(--primary-dark);
+  border: none;
+  border-radius: 8px;
+  padding: 8px 14px;
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.15s ease;
+}
+
+.patient-theme .patient-link-btn:hover {
+  background: #bfdbfe;
+}
+
+.patient-theme .booking-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1.45fr) minmax(260px, 0.9fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.patient-theme .booking-form-card {
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 24px;
+  gap: 20px;
+}
+
+.patient-theme .booking-form-card .form-group label {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 7px;
+}
+
+.patient-theme .required-star {
+  color: var(--danger-text);
+  margin-inline-start: 2px;
+}
+
+.patient-theme .booking-form-card input,
+.patient-theme .booking-form-card select,
+.patient-theme .booking-form-card textarea {
+  font: inherit;
+  font-size: max(1rem, 1em);
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border: 1px solid #94a3b8;
+  border-radius: 10px;
+  padding: 10px 14px;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.patient-theme .booking-form-card input,
+.patient-theme .booking-form-card select {
+  min-height: 48px;
+}
+
+.patient-theme .booking-form-card textarea {
+  min-height: 96px;
+  resize: vertical;
+  line-height: 1.5;
+}
+
+.patient-theme .booking-form-card input:focus-visible,
+.patient-theme .booking-form-card select:focus-visible,
+.patient-theme .booking-form-card textarea:focus-visible {
+  outline: 2px solid var(--primary-color);
+  outline-offset: 2px;
+  border-color: var(--primary-color);
+}
+
+.patient-theme .doctors-error-inline {
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 8px;
+  background: var(--danger-bg);
+  border: 1px solid var(--danger-border);
+  color: #991b1b;
+  font-size: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.patient-theme .retry-inline-btn {
+  background: #ffffff;
+  border: 1px solid var(--danger-border);
+  color: var(--danger-text);
+  border-radius: 6px;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.patient-theme .retry-inline-btn:hover {
+  background: #fef2f2;
+}
+
+/* Selected Doctor Preview */
+.patient-theme .selected-doctor-preview {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid #bfdbfe;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.08);
+}
+
+.patient-theme .selected-doc-avatar {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  background: linear-gradient(135deg, #0284c7, #0369a1);
+  color: #ffffff;
+  font-weight: 700;
+  font-size: 17px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.patient-theme .selected-doc-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.patient-theme .selected-doc-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.patient-theme .selected-doc-top strong {
+  font-size: 14.5px;
+  color: var(--text-primary);
+}
+
+.patient-theme .selected-doc-sub {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+
+.patient-theme .doc-avail-ok {
+  color: #15803d;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.patient-theme .doc-avail-off {
+  color: #dc2626;
+  font-weight: 600;
+  text-transform: capitalize;
+}
+
+.patient-theme .booking-form-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding-top: 4px;
+}
+
+.patient-theme .booking-submit-btn {
+  min-height: 48px;
+  padding: 12px 28px;
+  border-radius: 10px;
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-hover));
+  font-size: 15px;
+  font-weight: 700;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.28);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.patient-theme .booking-submit-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 8px 20px rgba(37, 99, 235, 0.36);
+}
+
+/* Booking Summary Aside */
+.patient-theme .booking-summary-panel {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 22px;
+}
+
+.patient-theme .booking-summary-panel h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--text-primary);
+}
+
+.patient-theme .summary-subtitle {
+  margin: 4px 0 16px;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.patient-theme .summary-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed var(--border-input);
+}
+
+.patient-theme .summary-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 13.5px;
+}
+
+.patient-theme .summary-row span {
+  color: var(--text-muted);
+}
+
+.patient-theme .summary-row strong {
+  color: var(--text-primary);
+  text-align: right;
+}
+
+.patient-theme .summary-note {
+  margin-top: 18px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: #eff6ff;
+  border: 1px solid #bfdbfe;
+  color: #1e3a8a;
+  font-size: 12.5px;
+  line-height: 1.5;
+}
+
+/* Appointments Cards Grid (preserved) */
 .appointments-cards-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
@@ -64,9 +441,43 @@
   color: var(--text-dark);
 }
 
+/* ==========================================================================
+   RESPONSIVE BREAKPOINTS
+   ========================================================================== */
+@media (max-width: 960px) {
+  .patient-theme .patient-hero-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .patient-theme .booking-layout {
+    grid-template-columns: 1fr;
+  }
+}
+
 @media (max-width: 768px) {
   .emergency-call-badge {
     width: 100%;
     text-align: center;
+  }
+
+  .patient-theme .form-row {
+    flex-direction: column;
+    gap: 0;
+  }
+
+  .patient-theme .booking-form-card {
+    padding: 18px;
+  }
+
+  .patient-theme .booking-submit-btn {
+    width: 100%;
+  }
+}
+
+@media (pointer: coarse) {
+  .patient-theme .booking-form-card input,
+  .patient-theme .booking-form-card select {
+    min-height: 52px;
   }
 }
