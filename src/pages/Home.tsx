@@ -3,6 +3,7 @@ import "./Home.css";
 import { useAuthStore } from "../store/useAuthStore";
 import { getRoleDashboardPath, formatRoleName, getEffectiveUsername } from "../utils/roleUtils";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import ThemeToggle from "../components/ThemeToggle";
 
 function Home() {
   const navigate = useNavigate();
@@ -32,12 +33,13 @@ function Home() {
 
         {/* Action Buttons */}
         <div className="nav-buttons">
+          <ThemeToggle className="dark-nav" />
           {isAuthenticated ? (
             <>
               <div className="user-pill">
                 <span className="user-dot">●</span>
-                <span style={{ fontSize: "12px", color: "var(--text-muted)", marginRight: "2px" }}>Logged in:</span>
-                <strong style={{ fontFamily: "monospace", color: "var(--text-dark)" }}>@{effectiveUsername || "user"}</strong>
+                <span style={{ fontSize: "12px", color: "#94a3b8", marginRight: "2px" }}>Logged in:</span>
+                <strong style={{ fontFamily: "monospace", color: "#f8fafc" }}>@{effectiveUsername || "user"}</strong>
                 <span className="user-role-badge">{formatRoleName(user?.role)}</span>
               </div>
               <button onClick={() => navigate(userDashboardPath)} className="btn-nav-primary">
@@ -85,34 +87,73 @@ function Home() {
                   Get Started — It's Free
                 </Link>
                 <Link to="/login" className="btn-outline">
-                  Login
+                  Sign In to Portal
                 </Link>
               </>
             )}
+          </div>
+
+          <div className="hero-highlights" aria-label="Platform highlights">
+            <span>✓ 4 Role-Based Portals</span>
+            <span>✓ Live OPD Queue &amp; Tokens</span>
+            <span>✓ Vitals, Lab Cases &amp; Digital Rx</span>
+            <span>✓ Integrated OPD Billing</span>
+          </div>
+        </div>
+
+        {/* Role Portals Strip */}
+        <div className="portals-showcase" aria-label="Hospital CRM portals">
+          <div className="portal-pill-card doctor">
+            <span className="portal-indicator" />
+            <div>
+              <strong>Doctor Console</strong>
+              <span>OPD queue, vitals, cases &amp; Rx</span>
+            </div>
+          </div>
+          <div className="portal-pill-card patient">
+            <span className="portal-indicator" />
+            <div>
+              <strong>Patient Hub</strong>
+              <span>Book visits, labs, Rx &amp; bills</span>
+            </div>
+          </div>
+          <div className="portal-pill-card reception">
+            <span className="portal-indicator" />
+            <div>
+              <strong>Reception Desk</strong>
+              <span>Walk-in tokens &amp; billing</span>
+            </div>
+          </div>
+          <div className="portal-pill-card admin">
+            <span className="portal-indicator" />
+            <div>
+              <strong>Admin Center</strong>
+              <span>Users, roles &amp; system health</span>
+            </div>
           </div>
         </div>
 
         {/* Feature Cards */}
         <div className="features-grid">
           <div className="feature-card">
-            <div className="feature-icon">👨‍⚕️</div>
+            <div className="feature-icon-wrap blue">👨‍⚕️</div>
             <h3>Doctor Management</h3>
-            <p>Manage doctor profiles, schedules, and specializations effortlessly.</p>
+            <p>Manage specialist profiles, duty availability, consultations, and schedules effortlessly.</p>
           </div>
           <div className="feature-card">
-            <div className="feature-icon">🗓️</div>
-            <h3>Appointments</h3>
-            <p>Book, track, and manage patient appointments in real time.</p>
+            <div className="feature-icon-wrap sky">🗓️</div>
+            <h3>Smart Appointments</h3>
+            <p>Book, track, and update patient appointments and walk-in OPD tokens in real time.</p>
           </div>
           <div className="feature-card">
-            <div className="feature-icon">🧾</div>
-            <h3>Patient Records</h3>
-            <p>Centralized patient data — history, prescriptions, and reports.</p>
+            <div className="feature-icon-wrap emerald">🩺</div>
+            <h3>Vitals, Labs &amp; Rx</h3>
+            <p>Record vitals, track 5-stage clinical cases, and issue printable digital prescriptions.</p>
           </div>
           <div className="feature-card">
-            <div className="feature-icon">🏨</div>
-            <h3>Reception Desk</h3>
-            <p>Streamline front desk operations and patient check-ins instantly.</p>
+            <div className="feature-icon-wrap violet">💳</div>
+            <h3>Reception &amp; Billing</h3>
+            <p>Streamline front-desk check-ins, itemized OPD/lab invoices, and instant payments.</p>
           </div>
         </div>
       </main>

@@ -5,6 +5,7 @@ import { useSignupMutation } from "../hooks/useAuthQueries";
 import { getApiErrorMessage } from "../service/api";
 import type { UserRole } from "../types/auth";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import ThemeToggle from "../components/ThemeToggle";
 
 interface FormErrors {
   name?: string;
@@ -128,6 +129,9 @@ function Signup() {
 
   return (
     <div className="signup-page">
+      <div style={{ position: "fixed", top: "18px", right: "22px", zIndex: 20 }}>
+        <ThemeToggle className="dark-nav" />
+      </div>
       <div className="signup-card">
         <div className="signup-brand">
           <img src={logoImg} alt="Hospital CRM Logo" style={{ height: "40px", width: "auto", objectFit: "contain", borderRadius: "6px" }} />

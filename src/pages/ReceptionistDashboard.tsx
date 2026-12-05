@@ -2,10 +2,12 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
 import { adminService } from "../service/adminService";
+import { crmService, type InvoiceRecord } from "../service/crmService";
 import { getApiErrorMessage } from "../service/api";
 import { getEffectiveUsername } from "../utils/roleUtils";
 import "./ReceptionistDashboard.css";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import ThemeToggle from "../components/ThemeToggle";
 import type { DoctorProfile } from "../types/admin";
 
 interface OPDToken {
@@ -23,14 +25,25 @@ export const ReceptionistDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"tokens" | "newWalkIn" | "doctors">("tokens");
+  const [activeTab, setActiveTab] = useState<"tokens" | "newWalkIn" | "billing" | "doctors">("tokens");
 
   // Dynamic API Doctors List
   const [doctorsList, setDoctorsList] = useState<DoctorProfile[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState<boolean>(false);
 
-  // Dynamic OPD Tokens List (NO HARDCODED DUMMY DATA)
+  // Dynamic OPD Tokens & Invoices
   const [tokensList, setTokensList] = useState<OPDToken[]>([]);
+  const [invoicesList, setInvoicesList] = useState<InvoiceRecord[]>([]);
+
+  // Billing Form State
+  const [billPatientName, setBillPatientName] = useState("");
+  const [billDoctorName, setBillDoctorName] = useState("");
+  const [billDesc, setBillDesc] = useState("OPD Consultation");
+  const [billConsultFee, setBillConsultFee] = useState("500");
+  const [billLabFee, setBillLabFee] = useState("0");
+  const [billMethod, setBillMethod] = useState("UPI");
+  const [billStatus, setBillStatus] = useState<"Pending" | "Paid">("Paid");
+  const [billMsg, setBillMsg] = useState("");
 
   // New Walk-in Registration State
   const [walkInName, setWalkInName] = useState("");
@@ -52,48 +65,123 @@ export const ReceptionistDashboard: React.FC = () => {
     }
   }, []);
 
+  const fetchOPDTokens = useCallback(async () => {
+    try {
+      const [data, invData] = await Promise.all([
+        crmService.getOPDTokens(),
+        crmService.getInvoices(),
+      ]);
+      setTokensList(
+        data.map((t) => ({
+          tokenNumber: t.token_number,
+          patientName: t.patient_name,
+          age: t.age,
+          gender: t.gender,
+          doctorAssigned: t.doctor_assigned,
+          status: t.status,
+          priority: t.priority,
+          timeIssued: t.time_issued,
+        }))
+      );
+      setInvoicesList(invData || []);
+    } catch (err) {
+      console.warn("Failed to fetch OPD tokens/invoices:", getApiErrorMessage(err));
+    }
+  }, []);
+
+  const handleCreateInvoice = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!billPatientName.trim()) return;
+    try {
+      const saved = await crmService.createInvoice({
+        patient_name: billPatientName.trim(),
+        doctor_name: billDoctorName,
+        description: billDesc.trim() || "OPD Consultation",
+        consultation_fee: parseFloat(billConsultFee) || 0,
+        lab_charges: parseFloat(billLabFee) || 0,
+        payment_method: billMethod,
+        payment_status: billStatus,
+      });
+      setInvoicesList((prev) => [saved, ...prev]);
+      setBillPatientName("");
+      setBillLabFee("0");
+      setBillMsg(`Invoice ${saved.invoice_no} created (₹${saved.total_amount})!`);
+      setTimeout(() => setBillMsg(""), 2500);
+    } catch (err) {
+      setBillMsg(`Error: ${getApiErrorMessage(err)}`);
+    }
+  };
+
+  const handleMarkInvoicePaid = async (invoiceNo: string) => {
+    try {
+      const updated = await crmService.markInvoicePaid(invoiceNo, "Cash");
+      setInvoicesList((prev) =>
+        prev.map((inv) => (inv.invoice_no === invoiceNo ? updated : inv))
+      );
+    } catch (err) {
+      console.warn("Failed to mark invoice paid:", getApiErrorMessage(err));
+    }
+  };
+
   useEffect(() => {
     fetchDoctors();
-  }, [fetchDoctors]);
+    fetchOPDTokens();
+  }, [fetchDoctors, fetchOPDTokens]);
 
   const handleLogout = () => {
     logout();
     navigate("/login");
   };
 
-  const handleStatusChange = (tokenNumber: string, newStatus: OPDToken["status"]) => {
+  const handleStatusChange = async (tokenNumber: string, newStatus: OPDToken["status"]) => {
     setTokensList((prev) =>
       prev.map((t) => (t.tokenNumber === tokenNumber ? { ...t, status: newStatus } : t))
     );
+    try {
+      await crmService.updateOPDTokenStatus(tokenNumber, newStatus);
+    } catch (err) {
+      console.warn("Failed to update OPD token status:", getApiErrorMessage(err));
+    }
   };
 
-  const handleIssueToken = (e: React.FormEvent) => {
+  const handleIssueToken = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!walkInName || !walkInAge || !selectedDoctor) return;
 
-    const nextNumber = tokensList.length + 1;
-    const newToken: OPDToken = {
-      tokenNumber: `TK-${nextNumber < 10 ? "0" + nextNumber : nextNumber}`,
-      patientName: walkInName,
-      age: parseInt(walkInAge) || 25,
-      gender: walkInGender,
-      doctorAssigned: selectedDoctor,
-      status: "Checked In",
-      priority: priority,
-      timeIssued: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
-    };
+    try {
+      const saved = await crmService.createOPDToken({
+        patient_name: walkInName.trim(),
+        age: parseInt(walkInAge, 10) || 25,
+        gender: walkInGender,
+        doctor_assigned: selectedDoctor,
+        priority,
+      });
 
-    setTokensList([...tokensList, newToken]);
-    setTokenCreatedMsg(`Token ${newToken.tokenNumber} issued to ${walkInName}!`);
+      const newToken: OPDToken = {
+        tokenNumber: saved.token_number,
+        patientName: saved.patient_name,
+        age: saved.age,
+        gender: saved.gender,
+        doctorAssigned: saved.doctor_assigned,
+        status: saved.status,
+        priority: saved.priority,
+        timeIssued: saved.time_issued,
+      };
 
-    setTimeout(() => {
-      setTokenCreatedMsg("");
-      setWalkInName("");
-      setWalkInAge("");
-      setSelectedDoctor("");
-      setPriority("Normal");
-      setActiveTab("tokens");
-    }, 2000);
+      setTokensList((prev) => [newToken, ...prev]);
+      setTokenCreatedMsg(`Token ${newToken.tokenNumber} issued to ${walkInName}!`);
+
+      setTimeout(() => {
+        setTokenCreatedMsg("");
+        setWalkInName("");
+        setWalkInAge("");
+        setSelectedDoctor("");
+        setPriority("Normal");
+        setActiveTab("tokens");
+      }, 1500);
+    } catch (err) {
+      setTokenCreatedMsg(`Error: ${getApiErrorMessage(err)}`);
+    }
   };
 
   return (
@@ -122,6 +210,8 @@ export const ReceptionistDashboard: React.FC = () => {
             <span className="profile-badge-role reception">Receptionist</span>
           </div>
 
+          <ThemeToggle />
+
           <button onClick={handleLogout} className="dashboard-logout-btn">
             Logout
           </button>
@@ -143,6 +233,12 @@ export const ReceptionistDashboard: React.FC = () => {
               onClick={() => setActiveTab("newWalkIn")}
             >
               ➕ Issue Walk-in Token
+            </button>
+            <button
+              className={`menu-item ${activeTab === "billing" ? "active" : ""}`}
+              onClick={() => setActiveTab("billing")}
+            >
+              💳 Billing &amp; Invoices ({invoicesList.length})
             </button>
             <button
               className={`menu-item ${activeTab === "doctors" ? "active" : ""}`}
@@ -181,6 +277,33 @@ export const ReceptionistDashboard: React.FC = () => {
 
         {/* Main Workspace Content */}
         <main className="dashboard-main">
+          <div className="crm-hero-banner">
+            <div className="crm-hero-text">
+              <span className="crm-hero-eyebrow">Front Desk &amp; Triage</span>
+              <h1>Reception Operations — Desk 01</h1>
+              <p>
+                Issue walk-in OPD queue tokens, monitor doctor availability, and
+                manage patient billing &amp; receipts.
+              </p>
+            </div>
+            <div className="crm-hero-actions">
+              <button
+                type="button"
+                className="crm-primary-cta"
+                onClick={() => setActiveTab("newWalkIn")}
+              >
+                + Issue Walk-in Token
+              </button>
+              <button
+                type="button"
+                className="crm-secondary-cta"
+                onClick={() => setActiveTab("billing")}
+              >
+                Billing &amp; Invoices ({invoicesList.length})
+              </button>
+            </div>
+          </div>
+
           {/* Top Metrics Cards */}
           <div className="stats-grid">
             <div className="stat-card blue">
@@ -385,6 +508,179 @@ export const ReceptionistDashboard: React.FC = () => {
                   Issue OPD Token
                 </button>
               </form>
+            </section>
+          )}
+
+          {/* Tab: Billing & Invoices */}
+          {activeTab === "billing" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>OPD Billing &amp; Invoices</h3>
+                  <div className="tab-account-badge">
+                    💳 Counter Billing by: <strong>@{effectiveUsername || "reception"}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {billMsg && (
+                <div className="alert-banner success-alert" role="status" aria-live="polite">
+                  ✅ {billMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleCreateInvoice} className="prescription-form" style={{ marginBottom: "28px", maxWidth: "860px" }}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="bill-patient">Patient Name</label>
+                    <input
+                      id="bill-patient"
+                      type="text"
+                      placeholder="Enter patient name"
+                      value={billPatientName}
+                      onChange={(e) => setBillPatientName(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-doctor">Consulting Doctor</label>
+                    <select
+                      id="bill-doctor"
+                      value={billDoctorName}
+                      onChange={(e) => {
+                        setBillDoctorName(e.target.value);
+                        const doc = doctorsList.find((d) => d.doctor_name === e.target.value);
+                        if (doc && doc.consultation_fee > 0) {
+                          setBillConsultFee(String(doc.consultation_fee));
+                        }
+                      }}
+                    >
+                      <option value="">General OPD</option>
+                      {doctorsList.map((doc) => (
+                        <option key={doc.id} value={doc.doctor_name}>
+                          {doc.doctor_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-desc">Service Description</label>
+                    <input
+                      id="bill-desc"
+                      type="text"
+                      value={billDesc}
+                      onChange={(e) => setBillDesc(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="bill-consult">Consultation Fee (₹)</label>
+                    <input
+                      id="bill-consult"
+                      type="number"
+                      min="0"
+                      value={billConsultFee}
+                      onChange={(e) => setBillConsultFee(e.target.value)}
+                      required
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-lab">Lab / Procedure Charges (₹)</label>
+                    <input
+                      id="bill-lab"
+                      type="number"
+                      min="0"
+                      value={billLabFee}
+                      onChange={(e) => setBillLabFee(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-method">Payment Method</label>
+                    <select
+                      id="bill-method"
+                      value={billMethod}
+                      onChange={(e) => setBillMethod(e.target.value)}
+                    >
+                      <option value="UPI">UPI</option>
+                      <option value="Card">Card</option>
+                      <option value="Cash">Cash</option>
+                    </select>
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-status">Payment Status</label>
+                    <select
+                      id="bill-status"
+                      value={billStatus}
+                      onChange={(e) => setBillStatus(e.target.value as "Pending" | "Paid")}
+                    >
+                      <option value="Paid">Paid</option>
+                      <option value="Pending">Pending</option>
+                    </select>
+                  </div>
+                </div>
+
+                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }}>
+                  Generate Invoice (₹{(parseFloat(billConsultFee) || 0) + (parseFloat(billLabFee) || 0)})
+                </button>
+              </form>
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Invoice #</th>
+                      <th>Patient</th>
+                      <th>Doctor / Service</th>
+                      <th>Amount</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invoicesList.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">
+                          No invoices generated yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      invoicesList.map((inv) => (
+                        <tr key={inv.invoice_no}>
+                          <td><strong>{inv.invoice_no}</strong></td>
+                          <td>{inv.patient_name}</td>
+                          <td>
+                            <div><strong>{inv.doctor_name || "OPD"}</strong></div>
+                            <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>{inv.description}</div>
+                          </td>
+                          <td><strong>₹{inv.total_amount}</strong></td>
+                          <td>{inv.payment_method}</td>
+                          <td>
+                            <span className={`status-tag ${inv.payment_status === "Paid" ? "completed" : "pending"}`}>
+                              {inv.payment_status}
+                            </span>
+                          </td>
+                          <td>
+                            {inv.payment_status === "Pending" ? (
+                              <button
+                                type="button"
+                                className="action-btn start"
+                                onClick={() => handleMarkInvoicePaid(inv.invoice_no)}
+                              >
+                                Mark Paid
+                              </button>
+                            ) : (
+                              <span style={{ color: "#15803d", fontWeight: 600, fontSize: "12px" }}>Settled</span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </section>
           )}
 

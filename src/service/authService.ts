@@ -47,18 +47,10 @@ export const authService = {
   forgotPassword: async (
     payload: ForgotPasswordPayload
   ): Promise<ForgotPasswordResponse> => {
-    try {
-      const response = await api.post<ForgotPasswordResponse>(
-        "/api/v1/users/forgot-password",
-        payload
-      );
-      return response.data;
-    } catch {
-      // Graceful fallback for mock/preview environment
-      return {
-        success: true,
-        message: `Account recovery instructions for ${payload.role.toUpperCase()} account (${payload.name}) sent to ${payload.email}.`,
-      };
-    }
+    const response = await api.post<ForgotPasswordResponse>(
+      "/api/v1/users/forgot-password",
+      payload
+    );
+    return response.data;
   },
 };
