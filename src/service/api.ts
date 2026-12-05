@@ -2,6 +2,7 @@ import axios, {
   AxiosError,
   type InternalAxiosRequestConfig,
 } from "axios";
+import { useAuthStore } from "../store/useAuthStore";
 
 // API Base URL — configured from .env or production backend URL
 const rawBaseUrl =
@@ -20,7 +21,14 @@ const api = axios.create({
 // Automatically attach JWT Bearer token to every request.
 api.interceptors.request.use(
   (config: InternalAxiosRequestConfig) => {
-    const token = localStorage.getItem("auth_token");
+    let token = localStorage.getItem("auth_token");
+
+    if (!token) {
+      token = useAuthStore.getState().token;
+      if (token) {
+        localStorage.setItem("auth_token", token);
+      }
+    }
 
     if (token && config.headers) {
       config.headers.Authorization = `Bearer ${token}`;
@@ -38,9 +46,16 @@ api.interceptors.request.use(
 api.interceptors.response.use(
   (response) => response,
   (error: AxiosError<{ message?: string; error?: string }>) => {
-    if (error.response?.status === 401) {
-      // Remove invalid/expired token
-      localStorage.removeItem("auth_token");
+    const requestUrl = error.config?.url || "";
+    const isAuthEndpoint =
+      requestUrl.includes("/users/login") || requestUrl.includes("/users/signup");
+
+    if (error.response?.status === 401 && !isAuthEndpoint) {
+      // Clear stale/invalid session completely so user can re-authenticate cleanly
+      useAuthStore.getState().logout();
+      if (typeof window !== "undefined" && window.location.pathname !== "/login") {
+        window.location.assign("/login");
+      }
     }
 
     return Promise.reject(error);

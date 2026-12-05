@@ -15,6 +15,7 @@ import type {
   RoleUser,
 } from "../types/admin";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import ThemeToggle from "../components/ThemeToggle";
 
 const INITIAL_SUMMARY: SummaryMetrics = {
   total_users: 0,
@@ -972,6 +973,8 @@ export const AdminDashboard: React.FC = () => {
             <span className="profile-badge-role admin">Admin</span>
           </div>
 
+          <ThemeToggle />
+
           <button onClick={handleLogout} className="dashboard-logout-btn">
             Logout
           </button>
@@ -1156,6 +1159,18 @@ export const AdminDashboard: React.FC = () => {
               </button>
             </div>
           )}
+
+          {/* Executive Admin Hero Banner */}
+          <div className="crm-hero-banner">
+            <div className="crm-hero-text">
+              <span className="crm-hero-eyebrow">Hospital Administration</span>
+              <h1>System Control &amp; Operations</h1>
+              <p>
+                Manage hospital staff, doctor &amp; patient directories, account
+                permissions, and live backend health from one command center.
+              </p>
+            </div>
+          </div>
 
           {/* Dynamic API Summary Metrics Grid */}
           <div className="stats-grid">

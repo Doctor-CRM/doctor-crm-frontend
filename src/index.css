@@ -1,47 +1,58 @@
 :root {
+  color-scheme: light dark;
+  accent-color: #2563eb;
+
   /* Brand & Primary Colors */
   --primary-color: #2563eb;
   --primary-hover: #1d4ed8;
-  --primary-light: #dbeafe;
-  --primary-dark: #1e40af;
+  --primary-light: light-dark(#dbeafe, rgba(37, 99, 235, 0.22));
+  --primary-dark: light-dark(#1e40af, #93c5fd);
 
   /* Surfaces & Backgrounds */
-  --bg-page: #f8fafc;
-  --bg-card: #ffffff;
-  --bg-subtle: #f1f5f9;
+  --bg-page: light-dark(#f8fafc, #0b1120);
+  --bg-card: light-dark(#ffffff, #111827);
+  --bg-subtle: light-dark(#f1f5f9, #1e293b);
   --bg-dark: #0f172a;
-  
+
   /* Borders */
-  --border-color: #e2e8f0;
-  --border-input: #cbd5e1;
+  --border-color: light-dark(#e2e8f0, #1f2937);
+  --border-input: light-dark(#cbd5e1, #334155);
   --border-dark: #334155;
 
   /* Text & Typography */
-  --text-primary: #0f172a;
-  --text-secondary: #334155;
-  --text-muted: #64748b;
-  --text-dark: #1e293b;
+  --text-primary: light-dark(#0f172a, #f8fafc);
+  --text-secondary: light-dark(#334155, #cbd5e1);
+  --text-muted: light-dark(#64748b, #94a3b8);
+  --text-dark: light-dark(#1e293b, #f1f5f9);
   --text-white: #ffffff;
 
   /* Role Badges & Palette */
-  --role-doctor-bg: #e0f2fe;
-  --role-doctor-text: #0369a1;
-  --role-patient-bg: #dcfce7;
-  --role-patient-text: #15803d;
-  --role-reception-bg: #f3e8ff;
-  --role-reception-text: #6b21a8;
-  --role-admin-bg: #fef3c7;
-  --role-admin-text: #b45309;
+  --role-doctor-bg: light-dark(#e0f2fe, rgba(2, 132, 199, 0.22));
+  --role-doctor-text: light-dark(#0369a1, #38bdf8);
+  --role-patient-bg: light-dark(#dcfce7, rgba(16, 185, 129, 0.22));
+  --role-patient-text: light-dark(#15803d, #34d399);
+  --role-reception-bg: light-dark(#f3e8ff, rgba(139, 92, 246, 0.22));
+  --role-reception-text: light-dark(#6b21a8, #c084fc);
+  --role-admin-bg: light-dark(#fef3c7, rgba(245, 158, 11, 0.22));
+  --role-admin-text: light-dark(#b45309, #fbbf24);
 
   /* Feedback & Status */
-  --success-bg: #dcfce7;
-  --success-border: #bbf7d0;
-  --success-text: #15803d;
-  --danger-bg: #fee2e2;
-  --danger-border: #fecaca;
-  --danger-text: #dc2626;
+  --success-bg: light-dark(#dcfce7, rgba(22, 163, 74, 0.2));
+  --success-border: light-dark(#bbf7d0, rgba(34, 197, 94, 0.35));
+  --success-text: light-dark(#15803d, #4ade80);
+  --danger-bg: light-dark(#fee2e2, rgba(220, 38, 38, 0.2));
+  --danger-border: light-dark(#fecaca, rgba(248, 113, 113, 0.35));
+  --danger-text: light-dark(#dc2626, #f87171);
   --status-online: #16a34a;
   --status-offline: #dc2626;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="dark"]) {
+  color-scheme: dark;
+}
+
+:root:has(> head > meta[name="color-scheme"][content="light"]) {
+  color-scheme: light;
 }
 
 * {
@@ -50,10 +61,16 @@
 
 body {
   margin: 0;
-  font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  font-family: "Inter", system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   background-color: var(--bg-page);
   color: var(--text-primary);
-  line-height: 1.5;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4 {
+  font-family: "Plus Jakarta Sans", "Inter", system-ui, sans-serif;
 }
 
 /* Global Responsive Table Container */
@@ -283,4 +300,409 @@ body {
   .profile-badge-username {
     font-size: 12px;
   }
+}
+
+
+/* ==========================================================================
+   SHARED EXECUTIVE HERO BANNER & CLINICAL WORKSPACE POLISH
+   ========================================================================== */
+.crm-hero-banner {
+  background: linear-gradient(135deg, #0f172a 0%, #1e3a5f 65%, #0f172a 100%);
+  color: #ffffff;
+  border-radius: 14px;
+  padding: 24px 28px;
+  margin-bottom: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.14);
+}
+
+.crm-hero-eyebrow {
+  display: inline-block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: #93c5fd;
+  background: rgba(37, 99, 235, 0.25);
+  border: 1px solid rgba(96, 165, 250, 0.35);
+  padding: 3px 10px;
+  border-radius: 9999px;
+  margin-bottom: 10px;
+}
+
+.crm-hero-text h1 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+  letter-spacing: -0.3px;
+  color: #ffffff;
+}
+
+.crm-hero-text p {
+  margin: 6px 0 0;
+  font-size: 14px;
+  color: #cbd5e1;
+  max-width: 560px;
+}
+
+.crm-hero-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.crm-primary-cta {
+  padding: 11px 18px;
+  border-radius: 10px;
+  border: none;
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-hover));
+  color: #ffffff;
+  font-size: 14px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 4px 14px rgba(37, 99, 235, 0.38);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.crm-primary-cta:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.48);
+}
+
+.crm-secondary-cta {
+  padding: 10px 16px;
+  border-radius: 10px;
+  border: 1px solid rgba(148, 163, 184, 0.35);
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.crm-secondary-cta:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: rgba(148, 163, 184, 0.6);
+}
+
+.clinical-two-col {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.clinical-card-form {
+  background: var(--bg-page);
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  padding: 20px;
+}
+
+.status-tag.cancelled {
+  background: var(--danger-bg);
+  color: var(--danger-text);
+}
+
+@media (max-width: 960px) {
+  .crm-hero-banner {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+
+  .clinical-two-col {
+    grid-template-columns: 1fr;
+  }
+}
+
+
+/* ==========================================================================
+   GLOBAL PORTAL POLISH (Modern SaaS / Clinical UI)
+   ========================================================================== */
+body .dashboard-layout {
+  background-color: var(--bg-page);
+  color: var(--text-primary);
+}
+
+body .dashboard-layout .dashboard-header {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  min-height: 66px;
+  padding: 10px 28px;
+  background: var(--bg-card);
+  border-bottom: 1px solid var(--border-color);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+body .dashboard-layout .dashboard-sidebar {
+  width: 260px;
+  background: var(--bg-card);
+  border-right: 1px solid var(--border-color);
+  padding: 20px 14px;
+}
+
+body .dashboard-layout .menu-item {
+  border-radius: 10px;
+  padding: 11px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-muted);
+  transition: background-color 0.15s ease, color 0.15s ease, transform 0.1s ease;
+}
+
+body .dashboard-layout .menu-item:hover {
+  background: var(--bg-subtle);
+  color: var(--text-primary);
+}
+
+body .dashboard-layout .menu-item.active {
+  background: var(--primary-light);
+  color: var(--primary-dark);
+  box-shadow: inset 3px 0 0 var(--primary-color);
+}
+
+body .dashboard-layout .dashboard-main,
+body .dashboard-layout .dashboard-main-content {
+  padding: 28px 32px;
+}
+
+body .dashboard-layout .stats-grid {
+  gap: 18px;
+  margin-bottom: 24px;
+}
+
+body .dashboard-layout .stat-card {
+  border-radius: 16px;
+  padding: 20px 22px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.03);
+  transition: transform 0.18s ease, box-shadow 0.2s ease, border-color 0.2s ease;
+}
+
+body .dashboard-layout .stat-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(37, 99, 235, 0.3);
+  box-shadow: 0 10px 26px rgba(15, 23, 42, 0.08);
+}
+
+body .dashboard-layout .stat-content h3 {
+  font-size: 26px;
+  font-weight: 800;
+  letter-spacing: -0.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+body .dashboard-layout .dashboard-section {
+  border-radius: 16px;
+  padding: 24px 26px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04), 0 6px 18px rgba(15, 23, 42, 0.03);
+}
+
+body .dashboard-layout .table-responsive {
+  border: 1px solid var(--border-color);
+  border-radius: 12px;
+  overflow-x: auto;
+}
+
+body .dashboard-layout .data-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+body .dashboard-layout .data-table th {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.55px;
+  color: var(--text-muted);
+  background: var(--bg-subtle);
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--border-color);
+  text-align: left;
+}
+
+body .dashboard-layout .data-table td {
+  padding: 14px 16px;
+  font-size: 13.5px;
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+body .dashboard-layout .data-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+body .dashboard-layout .data-table tbody tr {
+  transition: background-color 0.12s ease;
+}
+
+body .dashboard-layout .data-table tbody tr:hover {
+  background: var(--bg-subtle);
+}
+
+/* Ensure Admin modals & search inputs also adapt cleanly to light/dark mode */
+body .dashboard-layout .modal-card,
+body .dashboard-layout .modal-content {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 16px;
+}
+
+body .dashboard-layout .modal-header {
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--border-color);
+  color: var(--text-primary);
+}
+
+body .dashboard-layout .table-search-input {
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border: 1px solid var(--border-input);
+}
+
+body .dashboard-layout .tab-account-badge {
+  color: var(--text-muted);
+}
+
+body .dashboard-layout .tab-account-badge strong {
+  color: var(--text-primary);
+}
+
+body .dashboard-layout h1,
+body .dashboard-layout h2,
+body .dashboard-layout h3,
+body .dashboard-layout h4,
+body .dashboard-layout .section-header h3,
+body .dashboard-layout .dashboard-section h3,
+body .dashboard-layout .dashboard-section h4,
+body .dashboard-layout .brand-section h2 {
+  color: var(--text-primary);
+}
+
+body .dashboard-layout .crm-hero-text h1 {
+  color: #ffffff;
+}
+
+body .dashboard-layout .toggle-btn,
+body .dashboard-layout .secondary-button {
+  color: var(--text-primary);
+  background: var(--bg-card);
+  border-color: var(--border-input);
+}
+
+body .dashboard-layout .form-group label {
+  color: var(--text-secondary);
+}
+
+body .dashboard-layout .form-group input::placeholder,
+body .dashboard-layout .form-group textarea::placeholder {
+  color: var(--text-muted);
+}
+
+body .dashboard-layout .form-group input,
+body .dashboard-layout .form-group select,
+body .dashboard-layout .form-group textarea {
+  border-radius: 10px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+body .dashboard-layout .form-group input:focus,
+body .dashboard-layout .form-group select:focus,
+body .dashboard-layout .form-group textarea:focus {
+  outline: none;
+  border-color: var(--primary-color);
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.16);
+}
+
+body .dashboard-layout .submit-presc-btn {
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-hover));
+  border-radius: 10px;
+  padding: 11px 22px;
+  font-weight: 700;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+body .dashboard-layout .submit-presc-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 18px rgba(37, 99, 235, 0.36);
+}
+
+body .dashboard-layout .action-btn {
+  border-radius: 8px;
+  font-weight: 600;
+  padding: 6px 12px;
+  font-size: 12.5px;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+body .dashboard-layout .action-btn:hover {
+  transform: translateY(-1px);
+}
+
+/* Theme Toggle Button */
+.theme-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9999px;
+  border: 1px solid var(--border-input);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background-color 0.15s ease, transform 0.1s ease;
+}
+
+.theme-toggle-btn:hover {
+  border-color: var(--primary-color);
+  background: var(--bg-subtle);
+}
+
+.theme-toggle-btn.dark-nav {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(148, 163, 184, 0.3);
+  color: #f1f5f9;
+}
+
+.theme-toggle-btn.dark-nav:hover {
+  background: rgba(255, 255, 255, 0.16);
+  border-color: rgba(96, 165, 250, 0.5);
+}
+
+.dashboard-layout .submit-presc-btn {
+  background: linear-gradient(135deg, var(--primary-color), var(--primary-hover));
+  border-radius: 10px;
+  box-shadow: 0 4px 12px rgba(37, 99, 235, 0.25);
+  transition: transform 0.15s ease, box-shadow 0.2s ease;
+}
+
+.dashboard-layout .submit-presc-btn:hover:not(:disabled) {
+  transform: translateY(-1px);
+  box-shadow: 0 6px 16px rgba(37, 99, 235, 0.35);
+}
+
+.dashboard-layout .action-btn {
+  border-radius: 8px;
+  font-weight: 600;
+  transition: transform 0.12s ease, opacity 0.15s ease;
+}
+
+.dashboard-layout .action-btn:hover {
+  transform: translateY(-1px);
 }

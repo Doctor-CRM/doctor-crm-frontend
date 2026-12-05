@@ -61,7 +61,7 @@ function App() {
           <Route
             path="/receptionist"
             element={
-              <ProtectedRoute allowedRoles={["receptionist", "reception"]}>
+              <ProtectedRoute allowedRoles={["receptionist", "reception", "recipient"]}>
                 <ReceptionistDashboard />
               </ProtectedRoute>
             }

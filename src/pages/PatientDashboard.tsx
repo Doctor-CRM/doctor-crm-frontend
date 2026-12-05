@@ -2,10 +2,12 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
 import { adminService } from "../service/adminService";
+import { crmService, type InvoiceRecord, type PatientCaseRecord, type PatientVitalRecord } from "../service/crmService";
 import { getApiErrorMessage } from "../service/api";
 import { getEffectiveUsername } from "../utils/roleUtils";
 import "./PatientDashboard.css";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import ThemeToggle from "../components/ThemeToggle";
 import type { DoctorProfile } from "../types/admin";
 
 interface Appointment {
@@ -14,7 +16,7 @@ interface Appointment {
   speciality: string;
   date: string;
   time: string;
-  status: "Confirmed" | "Pending" | "Completed";
+  status: "Confirmed" | "Waiting" | "In Consultation" | "Pending" | "Completed" | "Cancelled";
   location: string;
 }
 
@@ -30,16 +32,21 @@ export const PatientDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"appointments" | "book" | "prescriptions" | "doctors">("appointments");
+  const [activeTab, setActiveTab] = useState<"appointments" | "book" | "prescriptions" | "records" | "billing" | "doctors">("appointments");
 
   // Dynamic API Doctors List
   const [doctorsList, setDoctorsList] = useState<DoctorProfile[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState<boolean>(false);
   const [doctorsError, setDoctorsError] = useState<string | null>(null);
 
-  // Dynamic Patient Appointments & Prescriptions (NO HARDCODED DUMMY DATA)
+  // Dynamic Patient Appointments, Prescriptions, Vitals, Cases & Invoices
   const [appointments, setAppointments] = useState<Appointment[]>([]);
-  const [prescriptions] = useState<Prescription[]>([]);
+  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
+  const [vitalsList, setVitalsList] = useState<PatientVitalRecord[]>([]);
+  const [casesList, setCasesList] = useState<PatientCaseRecord[]>([]);
+  const [invoicesList, setInvoicesList] = useState<InvoiceRecord[]>([]);
+  const [isBooking, setIsBooking] = useState<boolean>(false);
+  const [bookingError, setBookingError] = useState<string | null>(null);
 
   // Booking Form State
   const [selectedDoctor, setSelectedDoctor] = useState("");
@@ -66,42 +73,131 @@ export const PatientDashboard: React.FC = () => {
     }
   }, []);
 
+  const fetchPatientRecords = useCallback(async () => {
+    try {
+      const [apts, rxList, vitals, cases, invoices] = await Promise.all([
+        crmService.getAppointments(effectiveUsername ? { patient_username: effectiveUsername } : undefined),
+        crmService.getPrescriptions({
+          patient_username: effectiveUsername || undefined,
+          patient_name: user?.name || undefined,
+        }),
+        crmService.getVitals(user?.id ? { user_id: user.id } : undefined),
+        crmService.getCases(user?.id ? { user_id: user.id } : undefined),
+        crmService.getInvoices({
+          patient_username: effectiveUsername || undefined,
+          patient_name: user?.name || undefined,
+        }),
+      ]);
+
+      setAppointments(
+        apts.map((a) => ({
+          id: a.ref_id,
+          doctorName: a.doctor_name,
+          speciality: a.speciality || "Specialist",
+          date: a.date,
+          time: a.time_slot,
+          status: (a.status as Appointment["status"]) || "Confirmed",
+          location: a.location || "Main OPD Wing",
+        }))
+      );
+
+      setPrescriptions(
+        rxList.map((rx) => ({
+          id: rx.rx_id,
+          doctorName: rx.doctor_name,
+          date: rx.prescribed_date,
+          medicines: rx.medicines,
+          dosage: rx.dosage,
+        }))
+      );
+
+      setVitalsList(vitals || []);
+      setCasesList(cases || []);
+      setInvoicesList(invoices || []);
+    } catch (err) {
+      console.warn("Failed to fetch patient appointments/prescriptions:", getApiErrorMessage(err));
+    }
+  }, [effectiveUsername, user?.name, user?.id]);
+
+  const handleCancelAppointment = async (aptId: string) => {
+    setAppointments((prev) =>
+      prev.map((a) => (a.id === aptId ? { ...a, status: "Cancelled" } : a))
+    );
+    try {
+      await crmService.updateAppointmentStatus(aptId, "Cancelled");
+    } catch (err) {
+      console.warn("Failed to cancel appointment:", getApiErrorMessage(err));
+    }
+  };
+
+  const handlePayInvoice = async (invoiceNo: string) => {
+    try {
+      const updated = await crmService.markInvoicePaid(invoiceNo, "UPI");
+      setInvoicesList((prev) =>
+        prev.map((inv) => (inv.invoice_no === invoiceNo ? updated : inv))
+      );
+    } catch (err) {
+      console.warn("Failed to pay invoice:", getApiErrorMessage(err));
+    }
+  };
+
   useEffect(() => {
     fetchDoctors();
-  }, [fetchDoctors]);
+    fetchPatientRecords();
+  }, [fetchDoctors, fetchPatientRecords]);
 
   const handleLogout = () => {
     logout();
     navigate("/login");
   };
 
-  const handleBookAppointment = (e: React.FormEvent) => {
+  const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDoctor || !appointmentDate || !appointmentTime) return;
 
     const matchedDoctor = doctorsList.find((doc) => doc.doctor_name === selectedDoctor);
+    setIsBooking(true);
+    setBookingError(null);
 
-    const newApt: Appointment = {
-      id: `APT-${Math.floor(1000 + Math.random() * 9000)}`,
-      doctorName: selectedDoctor,
-      speciality: matchedDoctor?.doctor_type || "Specialist",
-      date: appointmentDate,
-      time: appointmentTime,
-      status: "Confirmed",
-      location: "Main OPD Wing",
-    };
+    try {
+      const saved = await crmService.createAppointment({
+        patient_username: effectiveUsername || "patient",
+        patient_name: user?.name || effectiveUsername || "Patient",
+        doctor_name: selectedDoctor,
+        speciality: matchedDoctor?.doctor_type || "Specialist",
+        date: appointmentDate,
+        time_slot: appointmentTime,
+        reason: reason.trim(),
+        location: "Main OPD Wing",
+        type: "New Checkup",
+      });
 
-    setAppointments([newApt, ...appointments]);
-    setBookingSuccess("Your appointment has been successfully booked!");
+      const newApt: Appointment = {
+        id: saved.ref_id,
+        doctorName: saved.doctor_name,
+        speciality: saved.speciality || matchedDoctor?.doctor_type || "Specialist",
+        date: saved.date,
+        time: saved.time_slot,
+        status: (saved.status as Appointment["status"]) || "Confirmed",
+        location: saved.location || "Main OPD Wing",
+      };
 
-    setTimeout(() => {
-      setBookingSuccess("");
-      setSelectedDoctor("");
-      setAppointmentDate("");
-      setAppointmentTime("");
-      setReason("");
-      setActiveTab("appointments");
-    }, 2000);
+      setAppointments((prev) => [newApt, ...prev]);
+      setBookingSuccess("Your appointment has been booked and saved!");
+
+      setTimeout(() => {
+        setBookingSuccess("");
+        setSelectedDoctor("");
+        setAppointmentDate("");
+        setAppointmentTime("");
+        setReason("");
+        setActiveTab("appointments");
+      }, 1500);
+    } catch (err) {
+      setBookingError(getApiErrorMessage(err));
+    } finally {
+      setIsBooking(false);
+    }
   };
 
   return (
@@ -130,6 +226,8 @@ export const PatientDashboard: React.FC = () => {
             <span className="profile-badge-role patient">Patient</span>
           </div>
 
+          <ThemeToggle />
+
           <button onClick={handleLogout} className="dashboard-logout-btn">
             Logout
           </button>
@@ -157,6 +255,18 @@ export const PatientDashboard: React.FC = () => {
               onClick={() => setActiveTab("prescriptions")}
             >
               💊 My Prescriptions ({prescriptions.length})
+            </button>
+            <button
+              className={`menu-item ${activeTab === "records" ? "active" : ""}`}
+              onClick={() => setActiveTab("records")}
+            >
+              🩺 Vitals &amp; Lab Cases ({vitalsList.length + casesList.length})
+            </button>
+            <button
+              className={`menu-item ${activeTab === "billing" ? "active" : ""}`}
+              onClick={() => setActiveTab("billing")}
+            >
+              💳 Bills &amp; Invoices ({invoicesList.length})
             </button>
             <button
               className={`menu-item ${activeTab === "doctors" ? "active" : ""}`}
@@ -276,12 +386,13 @@ export const PatientDashboard: React.FC = () => {
                       <th>Time Slot</th>
                       <th>Clinic Location</th>
                       <th>Status</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {appointments.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="empty-state">
+                        <td colSpan={8} className="empty-state">
                           No upcoming appointments booked yet.
                         </td>
                       </tr>
@@ -299,9 +410,23 @@ export const PatientDashboard: React.FC = () => {
                           <td>{apt.time}</td>
                           <td>{apt.location}</td>
                           <td>
-                            <span className={`status-tag ${apt.status.toLowerCase()}`}>
+                            <span className={`status-tag ${apt.status.toLowerCase().replace(/\s+/g, "-")}`}>
                               {apt.status}
                             </span>
+                          </td>
+                          <td>
+                            {apt.status !== "Completed" && apt.status !== "Cancelled" ? (
+                              <button
+                                type="button"
+                                className="action-btn"
+                                style={{ background: "#fee2e2", color: "#b91c1c", border: "1px solid #fecaca" }}
+                                onClick={() => handleCancelAppointment(apt.id)}
+                              >
+                                Cancel
+                              </button>
+                            ) : (
+                              <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>—</span>
+                            )}
                           </td>
                         </tr>
                       ))
@@ -334,6 +459,12 @@ export const PatientDashboard: React.FC = () => {
               {bookingSuccess && (
                 <div className="alert-banner success-alert" role="status" aria-live="polite">
                   ✅ {bookingSuccess}
+                </div>
+              )}
+
+              {bookingError && (
+                <div className="doctors-error-inline" style={{ marginBottom: "16px" }} role="alert">
+                  <span>Failed to book appointment: {bookingError}</span>
                 </div>
               )}
 
@@ -455,8 +586,8 @@ export const PatientDashboard: React.FC = () => {
                   </div>
 
                   <div className="booking-form-actions">
-                    <button type="submit" className="submit-presc-btn booking-submit-btn">
-                      Confirm Booking
+                    <button type="submit" className="submit-presc-btn booking-submit-btn" disabled={isBooking}>
+                      {isBooking ? "Booking..." : "Confirm Booking"}
                     </button>
                   </div>
                 </form>
@@ -538,6 +669,164 @@ export const PatientDashboard: React.FC = () => {
                           <td>{rx.date}</td>
                           <td>{rx.medicines}</td>
                           <td>{rx.dosage}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* Tab: Vitals & Lab Cases */}
+          {activeTab === "records" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Health Vitals &amp; Lab Cases</h3>
+                  <div className="tab-account-badge">
+                    🩺 Clinical Records for: <strong>@{effectiveUsername || "patient"}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <h4 style={{ margin: "12px 0 10px", fontSize: "15px", color: "var(--text-primary)" }}>
+                Recorded Vitals
+              </h4>
+              <div className="table-responsive" style={{ marginBottom: "24px" }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Blood Pressure</th>
+                      <th>Heart Rate</th>
+                      <th>Temperature</th>
+                      <th>SpO2</th>
+                      <th>Weight / Height</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {vitalsList.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="empty-state">
+                          No vitals recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      vitalsList.map((v, idx) => (
+                        <tr key={v.ID || idx}>
+                          <td><strong>{v.blood_pressure}</strong></td>
+                          <td>{v.heart_rate} bpm</td>
+                          <td>{v.body_temperature} °F</td>
+                          <td>{v.spo2}%</td>
+                          <td>{v.weight_kg || "—"} kg / {v.height_cm || "—"} cm</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <h4 style={{ margin: "12px 0 10px", fontSize: "15px", color: "var(--text-primary)" }}>
+                Clinical Cases &amp; Lab Tests
+              </h4>
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Doctor</th>
+                      <th>Diagnosis / Problem</th>
+                      <th>Lab Tests</th>
+                      <th>Status</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {casesList.length === 0 ? (
+                      <tr>
+                        <td colSpan={4} className="empty-state">
+                          No clinical cases or lab tests recorded yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      casesList.map((c, idx) => (
+                        <tr key={c.ID || idx}>
+                          <td><strong>{c.doctor?.doctor_name || `Doctor #${c.doctor_id}`}</strong></td>
+                          <td>{c.problem_details}</td>
+                          <td>{c.test_details || "None ordered"}</td>
+                          <td>
+                            <span className="status-tag confirmed" style={{ textTransform: "capitalize" }}>
+                              {c.patient_status.replace(/_/g, " ")}
+                            </span>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* Tab: Bills & Invoices */}
+          {activeTab === "billing" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Hospital Bills &amp; Invoices</h3>
+                  <div className="tab-account-badge">
+                    💳 Billing History for: <strong>@{effectiveUsername || "patient"}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Invoice #</th>
+                      <th>Date</th>
+                      <th>Doctor / Service</th>
+                      <th>Total Amount</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {invoicesList.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">
+                          No invoices generated yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      invoicesList.map((inv) => (
+                        <tr key={inv.invoice_no}>
+                          <td><strong>{inv.invoice_no}</strong></td>
+                          <td>{inv.billing_date}</td>
+                          <td>
+                            <div><strong>{inv.doctor_name || "OPD Consultation"}</strong></div>
+                            <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>{inv.description}</div>
+                          </td>
+                          <td><strong>₹{inv.total_amount}</strong></td>
+                          <td>{inv.payment_method}</td>
+                          <td>
+                            <span className={`status-tag ${inv.payment_status === "Paid" ? "completed" : "pending"}`}>
+                              {inv.payment_status}
+                            </span>
+                          </td>
+                          <td>
+                            {inv.payment_status === "Pending" ? (
+                              <button
+                                type="button"
+                                className="action-btn start"
+                                onClick={() => handlePayInvoice(inv.invoice_no)}
+                              >
+                                Pay Now (UPI)
+                              </button>
+                            ) : (
+                              <span style={{ color: "#15803d", fontWeight: 600, fontSize: "12px" }}>Settled</span>
+                            )}
+                          </td>
                         </tr>
                       ))
                     )}

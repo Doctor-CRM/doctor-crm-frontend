@@ -215,7 +215,7 @@
   border-radius: 8px;
   background: var(--danger-bg);
   border: 1px solid var(--danger-border);
-  color: #991b1b;
+  color: var(--danger-text);
   font-size: 13px;
   display: flex;
   align-items: center;
@@ -224,7 +224,7 @@
 }
 
 .patient-theme .retry-inline-btn {
-  background: #ffffff;
+  background: var(--bg-card);
   border: 1px solid var(--danger-border);
   color: var(--danger-text);
   border-radius: 6px;
@@ -235,7 +235,7 @@
 }
 
 .patient-theme .retry-inline-btn:hover {
-  background: #fef2f2;
+  background: var(--danger-bg);
 }
 
 /* Selected Doctor Preview */
@@ -376,9 +376,9 @@
   margin-top: 18px;
   padding: 12px 14px;
   border-radius: 10px;
-  background: #eff6ff;
-  border: 1px solid #bfdbfe;
-  color: #1e3a8a;
+  background: var(--primary-light);
+  border: 1px solid rgba(37, 99, 235, 0.3);
+  color: var(--primary-dark);
   font-size: 12.5px;
   line-height: 1.5;
 }

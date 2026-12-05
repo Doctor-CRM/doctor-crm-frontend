@@ -8,6 +8,7 @@ import { useAuthStore } from "../store/useAuthStore";
 import { getRoleDashboardPath } from "../utils/roleUtils";
 import type { UserRole } from "../types/auth";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import ThemeToggle from "../components/ThemeToggle";
 
 interface LoginFormErrors {
   username?: string;
@@ -235,6 +236,9 @@ function Login() {
 
       {/* Right Form Panel */}
       <main className="login-right">
+        <div style={{ position: "fixed", top: "18px", right: "22px", zIndex: 20 }}>
+          <ThemeToggle />
+        </div>
         <div className="login-card">
           <div className="mobile-header">
             <Link to="/" className="mobile-brand">

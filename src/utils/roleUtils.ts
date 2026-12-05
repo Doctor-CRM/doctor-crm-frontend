@@ -13,6 +13,7 @@ export const getRoleDashboardPath = (role?: UserRole | string): string => {
       return "/admin";
     case "receptionist":
     case "reception":
+    case "recipient":
       return "/receptionist";
     default:
       return "/";
@@ -31,6 +32,7 @@ export const formatRoleName = (role?: UserRole | string): string => {
       return "Admin";
     case "receptionist":
     case "reception":
+    case "recipient":
       return "Receptionist";
     default:
       return role;
