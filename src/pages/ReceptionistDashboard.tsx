@@ -2,7 +2,7 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
 import { adminService } from "../service/adminService";
-import { crmService, type InvoiceRecord } from "../service/crmService";
+import { crmService, type AppointmentRecord, type BedWardRecord, type InvoiceRecord } from "../service/crmService";
 import { getApiErrorMessage } from "../service/api";
 import { getEffectiveUsername } from "../utils/roleUtils";
 import "./ReceptionistDashboard.css";
@@ -25,15 +25,19 @@ export const ReceptionistDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"tokens" | "newWalkIn" | "billing" | "doctors">("tokens");
+  const [activeTab, setActiveTab] = useState<"tokens" | "requests" | "newWalkIn" | "billing" | "beds" | "doctors">("tokens");
 
   // Dynamic API Doctors List
   const [doctorsList, setDoctorsList] = useState<DoctorProfile[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState<boolean>(false);
 
-  // Dynamic OPD Tokens & Invoices
+  // Dynamic OPD Tokens, Appointment Requests, Beds & Invoices
   const [tokensList, setTokensList] = useState<OPDToken[]>([]);
+  const [opdRequests, setOpdRequests] = useState<AppointmentRecord[]>([]);
+  const [bedsList, setBedsList] = useState<BedWardRecord[]>([]);
+  const [bedAssignPatient, setBedAssignPatient] = useState<Record<string, string>>({});
   const [invoicesList, setInvoicesList] = useState<InvoiceRecord[]>([]);
+  const [requestActionMsg, setRequestActionMsg] = useState("");
 
   // Billing Form State
   const [billPatientName, setBillPatientName] = useState("");
@@ -67,9 +71,11 @@ export const ReceptionistDashboard: React.FC = () => {
 
   const fetchOPDTokens = useCallback(async () => {
     try {
-      const [data, invData] = await Promise.all([
+      const [data, invData, aptData, bedData] = await Promise.all([
         crmService.getOPDTokens(),
         crmService.getInvoices(),
+        crmService.getAppointments(),
+        crmService.getBeds().catch(() => []),
       ]);
       setTokensList(
         data.map((t) => ({
@@ -84,10 +90,60 @@ export const ReceptionistDashboard: React.FC = () => {
         }))
       );
       setInvoicesList(invData || []);
+      setOpdRequests(aptData || []);
+      setBedsList(bedData || []);
     } catch (err) {
       console.warn("Failed to fetch OPD tokens/invoices:", getApiErrorMessage(err));
     }
   }, []);
+
+  const handleReassignDoctor = async (refId: string, newDoctorName: string) => {
+    const matchedDoc = doctorsList.find((d) => d.doctor_name === newDoctorName);
+    const speciality = matchedDoc?.doctor_type || "Specialist";
+    setOpdRequests((prev) =>
+      prev.map((a) =>
+        a.ref_id === refId ? { ...a, doctor_name: newDoctorName, speciality } : a
+      )
+    );
+    try {
+      await crmService.updateAppointmentDetails(refId, {
+        doctor_name: newDoctorName,
+        speciality,
+      });
+      setRequestActionMsg(`Doctor updated to ${newDoctorName} for ${refId}`);
+      setTimeout(() => setRequestActionMsg(""), 2200);
+    } catch (err) {
+      console.warn("Failed to reassign doctor:", getApiErrorMessage(err));
+    }
+  };
+
+  const handleApproveOpdRequest = async (apt: AppointmentRecord) => {
+    try {
+      const updated = await crmService.updateAppointmentDetails(apt.ref_id, {
+        doctor_name: apt.doctor_name,
+        speciality: apt.speciality,
+        status: "Approved",
+      });
+      setOpdRequests((prev) =>
+        prev.map((a) => (a.ref_id === apt.ref_id ? updated : a))
+      );
+      setRequestActionMsg(`Approved ${apt.ref_id} — patient can now pay via UPI!`);
+      setTimeout(() => setRequestActionMsg(""), 2500);
+    } catch (err) {
+      console.warn("Failed to approve OPD request:", getApiErrorMessage(err));
+    }
+  };
+
+  const handleRejectOpdRequest = async (refId: string) => {
+    try {
+      const updated = await crmService.updateAppointmentStatus(refId, "Cancelled");
+      setOpdRequests((prev) =>
+        prev.map((a) => (a.ref_id === refId ? updated : a))
+      );
+    } catch (err) {
+      console.warn("Failed to cancel OPD request:", getApiErrorMessage(err));
+    }
+  };
 
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -229,6 +285,12 @@ export const ReceptionistDashboard: React.FC = () => {
               🎫 Active OPD Tokens ({tokensList.length})
             </button>
             <button
+              className={`menu-item ${activeTab === "requests" ? "active" : ""}`}
+              onClick={() => setActiveTab("requests")}
+            >
+              📋 OPD Requests ({opdRequests.filter((a) => a.status === "Pending Approval").length})
+            </button>
+            <button
               className={`menu-item ${activeTab === "newWalkIn" ? "active" : ""}`}
               onClick={() => setActiveTab("newWalkIn")}
             >
@@ -239,6 +301,12 @@ export const ReceptionistDashboard: React.FC = () => {
               onClick={() => setActiveTab("billing")}
             >
               💳 Billing &amp; Invoices ({invoicesList.length})
+            </button>
+            <button
+              className={`menu-item ${activeTab === "beds" ? "active" : ""}`}
+              onClick={() => setActiveTab("beds")}
+            >
+              🛏️ Bed Allocation ({bedsList.filter((b) => b.status === "Available").length} Free)
             </button>
             <button
               className={`menu-item ${activeTab === "doctors" ? "active" : ""}`}
@@ -332,8 +400,36 @@ export const ReceptionistDashboard: React.FC = () => {
           </div>
 
           {/* Tab 1: OPD Tokens Queue */}
-          {activeTab === "tokens" && (
+          {activeTab === "tokens" && (() => {
+            const nowServing = tokensList.find((t) => t.status === "In OPD");
+            const nextWaiting = tokensList.find((t) => t.status === "Checked In");
+            return (
             <section className="dashboard-section">
+              <div
+                style={{
+                  display: "grid",
+                  gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))",
+                  gap: "14px",
+                  marginBottom: "20px",
+                }}
+              >
+                <div style={{ padding: "14px 18px", borderRadius: "12px", background: "var(--success-bg)", border: "1px solid var(--success-border)" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", color: "var(--success-text)" }}>
+                    📢 Now Serving (In OPD)
+                  </div>
+                  <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--text-primary)", marginTop: "4px" }}>
+                    {nowServing ? `${nowServing.tokenNumber} — ${nowServing.patientName}` : "No active consultation"}
+                  </div>
+                </div>
+                <div style={{ padding: "14px 18px", borderRadius: "12px", background: "var(--primary-light)", border: "1px solid rgba(37, 99, 235, 0.25)" }}>
+                  <div style={{ fontSize: "11px", fontWeight: 700, textTransform: "uppercase", color: "var(--primary-dark)" }}>
+                    ⏳ Next in Queue
+                  </div>
+                  <div style={{ fontSize: "18px", fontWeight: 800, color: "var(--text-primary)", marginTop: "4px" }}>
+                    {nextWaiting ? `${nextWaiting.tokenNumber} — ${nextWaiting.patientName}` : "Queue is clear"}
+                  </div>
+                </div>
+              </div>
               <div className="section-header">
                 <div>
                   <h3>Live OPD Queue Management</h3>
@@ -407,7 +503,138 @@ export const ReceptionistDashboard: React.FC = () => {
                                   Complete
                                 </button>
                               )}
+                              <button
+                                type="button"
+                                className="action-btn"
+                                style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                                onClick={() => {
+                                  setBillPatientName(t.patientName);
+                                  setBillDoctorName(t.doctorAssigned);
+                                  const doc = doctorsList.find((d) => d.doctor_name === t.doctorAssigned);
+                                  if (doc && doc.consultation_fee > 0) {
+                                    setBillConsultFee(String(doc.consultation_fee));
+                                  }
+                                  setActiveTab("billing");
+                                }}
+                              >
+                                💳 Bill
+                              </button>
                             </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+            );
+          })()}
+
+          {/* Tab: OPD Appointment Requests (Approve & Reassign Doctor) */}
+          {activeTab === "requests" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Patient OPD Booking Requests</h3>
+                  <div className="tab-account-badge">
+                    📋 Approve bookings or reassign doctor before patient UPI payment
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  className="action-btn complete"
+                  onClick={fetchOPDTokens}
+                >
+                  ↻ Refresh
+                </button>
+              </div>
+
+              {requestActionMsg && (
+                <div className="alert-banner success-alert" role="status" aria-live="polite">
+                  ✅ {requestActionMsg}
+                </div>
+              )}
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Ref #</th>
+                      <th>Patient</th>
+                      <th>Date &amp; Slot</th>
+                      <th>Reason</th>
+                      <th>Assigned Doctor (Editable)</th>
+                      <th>Status</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {opdRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">
+                          No patient OPD requests yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      opdRequests.map((apt) => (
+                        <tr key={apt.ref_id}>
+                          <td><strong>{apt.ref_id}</strong></td>
+                          <td>
+                            <div><strong>{apt.patient_name || apt.patient_username}</strong></div>
+                            <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>@{apt.patient_username}</div>
+                          </td>
+                          <td>
+                            <div>{apt.date}</div>
+                            <div style={{ fontSize: "12px", color: "var(--text-muted)" }}>{apt.time_slot}</div>
+                          </td>
+                          <td>{apt.reason || "General OPD"}</td>
+                          <td>
+                            <select
+                              value={apt.doctor_name}
+                              onChange={(e) => handleReassignDoctor(apt.ref_id, e.target.value)}
+                              disabled={apt.status === "Completed" || apt.status === "Cancelled"}
+                              style={{ padding: "6px 10px", borderRadius: "8px", border: "1px solid var(--border-input)", background: "var(--bg-card)", color: "var(--text-primary)" }}
+                            >
+                              {doctorsList.every((d) => d.doctor_name !== apt.doctor_name) && (
+                                <option value={apt.doctor_name}>{apt.doctor_name}</option>
+                              )}
+                              {doctorsList.map((doc) => (
+                                <option key={doc.id} value={doc.doctor_name}>
+                                  {doc.doctor_name} ({doc.doctor_type})
+                                </option>
+                              ))}
+                            </select>
+                          </td>
+                          <td>
+                            <span className={`status-tag ${apt.status.toLowerCase().replace(/\s+/g, "-")}`}>
+                              {apt.status}
+                            </span>
+                          </td>
+                          <td>
+                            {apt.status === "Pending Approval" ? (
+                              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="action-btn start"
+                                  onClick={() => handleApproveOpdRequest(apt)}
+                                >
+                                  ✓ Approve
+                                </button>
+                                <button
+                                  type="button"
+                                  className="action-btn"
+                                  style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)" }}
+                                  onClick={() => handleRejectOpdRequest(apt.ref_id)}
+                                >
+                                  ✕ Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                                {apt.status === "Approved" ? "Awaiting Payment" : apt.status}
+                              </span>
+                            )}
                           </td>
                         </tr>
                       ))
@@ -678,6 +905,100 @@ export const ReceptionistDashboard: React.FC = () => {
                         </tr>
                       ))
                     )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* Tab: Bed Allocation */}
+          {activeTab === "beds" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Hospital Bed &amp; Ward Allocation</h3>
+                  <div className="tab-account-badge">
+                    🛏️ Available Beds: <strong>{bedsList.filter((b) => b.status === "Available").length}</strong> / {bedsList.length}
+                  </div>
+                </div>
+                <button type="button" className="action-btn complete" onClick={fetchOPDTokens}>
+                  ↻ Refresh
+                </button>
+              </div>
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Bed #</th>
+                      <th>Ward</th>
+                      <th>Department</th>
+                      <th>Status</th>
+                      <th>Patient</th>
+                      <th>Allocate / Release</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bedsList.map((b) => (
+                      <tr key={b.bed_number}>
+                        <td><strong>{b.bed_number}</strong></td>
+                        <td>{b.ward_name}</td>
+                        <td>{b.department}</td>
+                        <td>
+                          <span className={`status-tag ${b.status === "Available" ? "completed" : b.status === "Occupied" ? "pending" : "cancelled"}`}>
+                            {b.status}
+                          </span>
+                        </td>
+                        <td>{b.patient_name || "—"}</td>
+                        <td>
+                          {b.status === "Available" ? (
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center" }}>
+                              <input
+                                type="text"
+                                placeholder="Patient name"
+                                value={bedAssignPatient[b.bed_number] || ""}
+                                onChange={(e) =>
+                                  setBedAssignPatient((prev) => ({ ...prev, [b.bed_number]: e.target.value }))
+                                }
+                                style={{ padding: "6px 10px", borderRadius: "6px", border: "1px solid var(--border-input)", width: "140px", background: "var(--bg-card)", color: "var(--text-primary)" }}
+                              />
+                              <button
+                                type="button"
+                                className="action-btn start"
+                                onClick={async () => {
+                                  const pName = (bedAssignPatient[b.bed_number] || "").trim();
+                                  if (!pName) return;
+                                  const updated = await crmService.updateBed(b.bed_number, {
+                                    status: "Occupied",
+                                    patient_name: pName,
+                                  });
+                                  setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                                  setBedAssignPatient((prev) => ({ ...prev, [b.bed_number]: "" }));
+                                }}
+                              >
+                                Assign
+                              </button>
+                            </div>
+                          ) : b.status === "Occupied" ? (
+                            <button
+                              type="button"
+                              className="action-btn complete"
+                              onClick={async () => {
+                                const updated = await crmService.updateBed(b.bed_number, {
+                                  status: "Available",
+                                  patient_name: "",
+                                });
+                                setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                              }}
+                            >
+                              Discharge / Free
+                            </button>
+                          ) : (
+                            <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>Maintenance</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
                   </tbody>
                 </table>
               </div>

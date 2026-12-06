@@ -8,7 +8,21 @@ import { getEffectiveUsername } from "../utils/roleUtils";
 import "./PatientDashboard.css";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
 import ThemeToggle from "../components/ThemeToggle";
-import type { DoctorProfile } from "../types/admin";
+import QrCodeBox from "../components/QrCodeBox";
+import type { DoctorProfile, PatientProfile } from "../types/admin";
+
+const HOSPITAL_UPI_ID = "hospitalcrm@icici";
+
+interface PaidReceipt {
+  invoiceNo: string;
+  bookingRef: string;
+  patientName: string;
+  doctorName: string;
+  fee: number;
+  date: string;
+  time: string;
+  reason: string;
+}
 
 interface Appointment {
   id: string;
@@ -16,7 +30,8 @@ interface Appointment {
   speciality: string;
   date: string;
   time: string;
-  status: "Confirmed" | "Waiting" | "In Consultation" | "Pending" | "Completed" | "Cancelled";
+  reason?: string;
+  status: "Pending Approval" | "Approved" | "Confirmed" | "Waiting" | "In Consultation" | "Pending" | "Completed" | "Cancelled";
   location: string;
 }
 
@@ -32,19 +47,46 @@ export const PatientDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"appointments" | "book" | "prescriptions" | "records" | "billing" | "doctors">("appointments");
+  const [activeTab, setActiveTab] = useState<"appointments" | "book" | "prescriptions" | "records" | "billing" | "card" | "doctors">("appointments");
 
   // Dynamic API Doctors List
   const [doctorsList, setDoctorsList] = useState<DoctorProfile[]>([]);
   const [isLoadingDoctors, setIsLoadingDoctors] = useState<boolean>(false);
   const [doctorsError, setDoctorsError] = useState<string | null>(null);
 
-  // Dynamic Patient Appointments, Prescriptions, Vitals, Cases & Invoices
+  // Dynamic Patient Appointments, Prescriptions, Vitals, Cases, Profile & Invoices
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
   const [vitalsList, setVitalsList] = useState<PatientVitalRecord[]>([]);
   const [casesList, setCasesList] = useState<PatientCaseRecord[]>([]);
   const [invoicesList, setInvoicesList] = useState<InvoiceRecord[]>([]);
+  const [patientProfile, setPatientProfile] = useState<PatientProfile | null>(null);
+  const [isRefreshingCard, setIsRefreshingCard] = useState<boolean>(false);
+  const [editProfileOpen, setEditProfileOpen] = useState<boolean>(false);
+  const [profName, setProfName] = useState("");
+  const [profAge, setProfAge] = useState("");
+  const [profGender, setProfGender] = useState("Male");
+  const [profBlood, setProfBlood] = useState("O+");
+  const [profContact, setProfContact] = useState("");
+  const [profAddress, setProfAddress] = useState("");
+  const [isSavingProfile, setIsSavingProfile] = useState(false);
+
+  // Doctor Search & Filter, Reschedule, and Feedback States
+  const [doctorSearch, setDoctorSearch] = useState("");
+  const [doctorSpecFilter, setDoctorSpecFilter] = useState("all");
+  const [rescheduleApt, setRescheduleApt] = useState<Appointment | null>(null);
+  const [reschedDate, setReschedDate] = useState("");
+  const [reschedTime, setReschedTime] = useState("");
+  const [feedbackApt, setFeedbackApt] = useState<Appointment | null>(null);
+  const [fbRating, setFbRating] = useState(5);
+  const [fbComment, setFbComment] = useState("");
+  const [fbSuccessMsg, setFbSuccessMsg] = useState("");
+
+  // UPI Advance Payment Modal State
+  const [paymentModalOpen, setPaymentModalOpen] = useState<boolean>(false);
+  const [paymentStep, setPaymentStep] = useState<"qr" | "success">("qr");
+  const [payingAppointment, setPayingAppointment] = useState<Appointment | null>(null);
+  const [paidReceipt, setPaidReceipt] = useState<PaidReceipt | null>(null);
   const [isBooking, setIsBooking] = useState<boolean>(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
 
@@ -75,7 +117,7 @@ export const PatientDashboard: React.FC = () => {
 
   const fetchPatientRecords = useCallback(async () => {
     try {
-      const [apts, rxList, vitals, cases, invoices] = await Promise.all([
+      const [apts, rxList, vitals, cases, invoices, profiles] = await Promise.all([
         crmService.getAppointments(effectiveUsername ? { patient_username: effectiveUsername } : undefined),
         crmService.getPrescriptions({
           patient_username: effectiveUsername || undefined,
@@ -87,6 +129,7 @@ export const PatientDashboard: React.FC = () => {
           patient_username: effectiveUsername || undefined,
           patient_name: user?.name || undefined,
         }),
+        user?.id ? adminService.getPatientData(user.id).catch(() => []) : Promise.resolve([]),
       ]);
 
       setAppointments(
@@ -96,7 +139,8 @@ export const PatientDashboard: React.FC = () => {
           speciality: a.speciality || "Specialist",
           date: a.date,
           time: a.time_slot,
-          status: (a.status as Appointment["status"]) || "Confirmed",
+          reason: a.reason,
+          status: (a.status as Appointment["status"]) || "Pending Approval",
           location: a.location || "Main OPD Wing",
         }))
       );
@@ -114,10 +158,56 @@ export const PatientDashboard: React.FC = () => {
       setVitalsList(vitals || []);
       setCasesList(cases || []);
       setInvoicesList(invoices || []);
+      if (profiles && profiles.length > 0) {
+        setPatientProfile(profiles[0]);
+      }
     } catch (err) {
       console.warn("Failed to fetch patient appointments/prescriptions:", getApiErrorMessage(err));
     }
   }, [effectiveUsername, user?.name, user?.id]);
+
+  const handleRefreshPatientCard = async () => {
+    setIsRefreshingCard(true);
+    await fetchPatientRecords();
+    setIsRefreshingCard(false);
+  };
+
+  const openEditProfileModal = () => {
+    setProfName(patientProfile?.patient_name || user?.name || effectiveUsername || "");
+    setProfAge(patientProfile?.age ? String(patientProfile.age) : "");
+    setProfGender(patientProfile?.gender && patientProfile.gender !== "N/A" ? patientProfile.gender : "Male");
+    setProfBlood(patientProfile?.blood_group && patientProfile.blood_group !== "N/A" ? patientProfile.blood_group : "O+");
+    setProfContact(patientProfile?.contact_number || "");
+    setProfAddress(patientProfile?.address || "");
+    setEditProfileOpen(true);
+  };
+
+  const handleSavePatientProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.id || !profName.trim()) return;
+    setIsSavingProfile(true);
+    try {
+      const res = await adminService.savePatientProfile({
+        user_id: user.id,
+        patient_name: profName.trim(),
+        age: parseInt(profAge, 10) || 0,
+        gender: profGender,
+        blood_group: profBlood,
+        contact_number: profContact.trim(),
+        address: profAddress.trim(),
+      });
+      if (res?.data) {
+        setPatientProfile(res.data);
+      } else {
+        await fetchPatientRecords();
+      }
+      setEditProfileOpen(false);
+    } catch (err) {
+      console.warn("Failed to save patient profile:", getApiErrorMessage(err));
+    } finally {
+      setIsSavingProfile(false);
+    }
+  };
 
   const handleCancelAppointment = async (aptId: string) => {
     setAppointments((prev) =>
@@ -151,18 +241,27 @@ export const PatientDashboard: React.FC = () => {
     navigate("/login");
   };
 
+  const patientDisplayName = patientProfile?.patient_name || user?.name || effectiveUsername || "Patient";
+
+  const activePayDoctorObj = payingAppointment
+    ? doctorsList.find((d) => d.doctor_name === payingAppointment.doctorName)
+    : selectedDoctorObj;
+  const activePayFee =
+    activePayDoctorObj && activePayDoctorObj.consultation_fee > 0
+      ? activePayDoctorObj.consultation_fee
+      : 500;
+
   const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedDoctor || !appointmentDate || !appointmentTime) return;
-
     const matchedDoctor = doctorsList.find((doc) => doc.doctor_name === selectedDoctor);
     setIsBooking(true);
     setBookingError(null);
 
     try {
-      const saved = await crmService.createAppointment({
+      const savedApt = await crmService.createAppointment({
         patient_username: effectiveUsername || "patient",
-        patient_name: user?.name || effectiveUsername || "Patient",
+        patient_name: patientDisplayName,
         doctor_name: selectedDoctor,
         speciality: matchedDoctor?.doctor_type || "Specialist",
         date: appointmentDate,
@@ -173,31 +272,133 @@ export const PatientDashboard: React.FC = () => {
       });
 
       const newApt: Appointment = {
-        id: saved.ref_id,
-        doctorName: saved.doctor_name,
-        speciality: saved.speciality || matchedDoctor?.doctor_type || "Specialist",
-        date: saved.date,
-        time: saved.time_slot,
-        status: (saved.status as Appointment["status"]) || "Confirmed",
-        location: saved.location || "Main OPD Wing",
+        id: savedApt.ref_id,
+        doctorName: savedApt.doctor_name,
+        speciality: savedApt.speciality || matchedDoctor?.doctor_type || "Specialist",
+        date: savedApt.date,
+        time: savedApt.time_slot,
+        reason: savedApt.reason,
+        status: (savedApt.status as Appointment["status"]) || "Pending Approval",
+        location: savedApt.location || "Main OPD Wing",
       };
 
       setAppointments((prev) => [newApt, ...prev]);
-      setBookingSuccess("Your appointment has been booked and saved!");
+      setBookingSuccess("OPD request sent to Reception! Once approved, you can complete UPI payment in My Appointments.");
+      setSelectedDoctor("");
+      setAppointmentDate("");
+      setAppointmentTime("");
+      setReason("");
 
       setTimeout(() => {
         setBookingSuccess("");
-        setSelectedDoctor("");
-        setAppointmentDate("");
-        setAppointmentTime("");
-        setReason("");
         setActiveTab("appointments");
-      }, 1500);
+      }, 2200);
     } catch (err) {
       setBookingError(getApiErrorMessage(err));
     } finally {
       setIsBooking(false);
     }
+  };
+
+  const openUpiPaymentForAppointment = (apt: Appointment) => {
+    setPayingAppointment(apt);
+    setBookingError(null);
+    setPaymentStep("qr");
+    setPaidReceipt(null);
+    setPaymentModalOpen(true);
+  };
+
+  const handleConfirmUpiPayment = async () => {
+    if (!payingAppointment) return;
+    setIsBooking(true);
+    setBookingError(null);
+
+    try {
+      const [updatedApt, savedInv] = await Promise.all([
+        crmService.updateAppointmentStatus(payingAppointment.id, "Confirmed"),
+        crmService.createInvoice({
+          patient_username: effectiveUsername || "patient",
+          patient_name: patientDisplayName,
+          doctor_name: payingAppointment.doctorName,
+          description: payingAppointment.reason
+            ? `OPD Advance (${payingAppointment.date}) — ${payingAppointment.reason}`
+            : `OPD Advance Consultation (${payingAppointment.date})`,
+          consultation_fee: activePayFee,
+          lab_charges: 0,
+          payment_method: "UPI",
+          payment_status: "Paid",
+        }),
+      ]);
+
+      setAppointments((prev) =>
+        prev.map((a) =>
+          a.id === payingAppointment.id
+            ? { ...a, status: (updatedApt.status as Appointment["status"]) || "Confirmed" }
+            : a
+        )
+      );
+      setInvoicesList((prev) => [savedInv, ...prev]);
+      setPaidReceipt({
+        invoiceNo: savedInv.invoice_no,
+        bookingRef: payingAppointment.id,
+        patientName: patientDisplayName,
+        doctorName: payingAppointment.doctorName,
+        fee: activePayFee,
+        date: payingAppointment.date,
+        time: payingAppointment.time,
+        reason: payingAppointment.reason || "General OPD Consultation",
+      });
+      setPaymentStep("success");
+    } catch (err) {
+      setBookingError(getApiErrorMessage(err));
+    } finally {
+      setIsBooking(false);
+    }
+  };
+
+  const handleDownloadBill = (receipt: PaidReceipt) => {
+    const html = `<!doctype html>
+<html>
+<head>
+  <meta charset="utf-8" />
+  <title>OPD Bill - ${receipt.invoiceNo}</title>
+  <style>
+    body { font-family: Arial, sans-serif; padding: 32px; color: #0f172a; max-width: 640px; margin: 0 auto; }
+    .header { display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 14px; margin-bottom: 20px; }
+    .badge { background: #dcfce7; color: #15803d; padding: 4px 12px; border-radius: 999px; font-weight: bold; font-size: 13px; }
+    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
+    td, th { padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
+    .total { font-size: 18px; font-weight: bold; color: #15803d; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h2 style="margin:0;">Hospital CRM — OPD Payment Receipt</h2>
+      <p style="margin:4px 0 0;color:#64748b;">UPI ID: ${HOSPITAL_UPI_ID}</p>
+    </div>
+    <span class="badge">✓ PAID</span>
+  </div>
+  <table>
+    <tr><th>Invoice Number</th><td>${receipt.invoiceNo}</td></tr>
+    <tr><th>Booking Reference</th><td>${receipt.bookingRef}</td></tr>
+    <tr><th>Patient Name</th><td>${receipt.patientName}</td></tr>
+    <tr><th>Doctor Name</th><td>${receipt.doctorName}</td></tr>
+    <tr><th>Appointment Date & Time</th><td>${receipt.date} at ${receipt.time}</td></tr>
+    <tr><th>Concern / Reason</th><td>${receipt.reason}</td></tr>
+    <tr><th>Payment Method</th><td>UPI Advance (${HOSPITAL_UPI_ID})</td></tr>
+    <tr><th>Total Paid</th><td class="total">₹${receipt.fee}</td></tr>
+  </table>
+  <p style="margin-top:24px;font-size:12px;color:#64748b;">Generated by Hospital CRM. Present this receipt at Reception Desk 01.</p>
+</body>
+</html>`;
+    const blob = new Blob([html], { type: "text/html" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = `OPD-Bill-${receipt.invoiceNo}.html`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   return (
@@ -267,6 +468,12 @@ export const PatientDashboard: React.FC = () => {
               onClick={() => setActiveTab("billing")}
             >
               💳 Bills &amp; Invoices ({invoicesList.length})
+            </button>
+            <button
+              className={`menu-item ${activeTab === "card" ? "active" : ""}`}
+              onClick={() => setActiveTab("card")}
+            >
+              🪪 Patient Health Card
             </button>
             <button
               className={`menu-item ${activeTab === "doctors" ? "active" : ""}`}
@@ -415,18 +622,56 @@ export const PatientDashboard: React.FC = () => {
                             </span>
                           </td>
                           <td>
-                            {apt.status !== "Completed" && apt.status !== "Cancelled" ? (
-                              <button
-                                type="button"
-                                className="action-btn"
-                                style={{ background: "#fee2e2", color: "#b91c1c", border: "1px solid #fecaca" }}
-                                onClick={() => handleCancelAppointment(apt.id)}
-                              >
-                                Cancel
-                              </button>
-                            ) : (
-                              <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>—</span>
-                            )}
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              {apt.status === "Approved" && (
+                                <button
+                                  type="button"
+                                  className="action-btn start"
+                                  onClick={() => openUpiPaymentForAppointment(apt)}
+                                >
+                                  💳 Pay Fee (UPI)
+                                </button>
+                              )}
+                              {(apt.status === "Confirmed" || apt.status === "Completed") && (
+                                <button
+                                  type="button"
+                                  className="action-btn complete"
+                                  onClick={() => {
+                                    setFeedbackApt(apt);
+                                    setFbRating(5);
+                                    setFbComment("");
+                                  }}
+                                >
+                                  ⭐ Rate
+                                </button>
+                              )}
+                              {apt.status !== "Completed" && apt.status !== "Cancelled" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                                    onClick={() => {
+                                      setRescheduleApt(apt);
+                                      setReschedDate(apt.date);
+                                      setReschedTime(apt.time);
+                                    }}
+                                  >
+                                    🗓️ Reschedule
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)" }}
+                                    onClick={() => handleCancelAppointment(apt.id)}
+                                  >
+                                    Cancel
+                                  </button>
+                                </>
+                              ) : (
+                                <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>—</span>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -587,7 +832,7 @@ export const PatientDashboard: React.FC = () => {
 
                   <div className="booking-form-actions">
                     <button type="submit" className="submit-presc-btn booking-submit-btn" disabled={isBooking}>
-                      {isBooking ? "Booking..." : "Confirm Booking"}
+                      {isBooking ? "Submitting..." : "Send OPD Request to Reception"}
                     </button>
                   </div>
                 </form>
@@ -836,8 +1081,167 @@ export const PatientDashboard: React.FC = () => {
             </section>
           )}
 
+          {/* Tab: Digital Patient Health Card */}
+          {activeTab === "card" && (() => {
+            const latestVital = vitalsList[0];
+            const lastVisit = appointments[0];
+            const latestRx = prescriptions[0];
+            const latestCase = casesList[0];
+            const genderNormalized = (patientProfile?.gender || "").toLowerCase();
+            const isFemale = genderNormalized === "female" || genderNormalized === "f";
+            const cardQrPayload = JSON.stringify({
+              name: patientDisplayName,
+              username: effectiveUsername,
+              gender: patientProfile?.gender || "N/A",
+              address: patientProfile?.address || "Not provided",
+              vitals: latestVital
+                ? `${latestVital.blood_pressure}, HR ${latestVital.heart_rate}bpm, SpO2 ${latestVital.spo2}%`
+                : "No vitals",
+              lastVisit: lastVisit ? `${lastVisit.doctorName} (${lastVisit.date})` : "None",
+              medicines: latestRx ? latestRx.medicines : "None",
+            });
+
+            return (
+              <section className="dashboard-section">
+                <div className="section-header">
+                  <div>
+                    <h3>Digital Patient Health Card</h3>
+                    <div className="tab-account-badge">
+                      🪪 Smart Hospital ID: <strong>@{effectiveUsername || "patient"}</strong>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                    <button
+                      type="button"
+                      className="action-btn"
+                      style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                      onClick={openEditProfileModal}
+                    >
+                      ✏️ Edit Profile
+                    </button>
+                    <button
+                      type="button"
+                      className="action-btn start"
+                      onClick={handleRefreshPatientCard}
+                      disabled={isRefreshingCard}
+                    >
+                      {isRefreshingCard ? "Refreshing..." : "↻ Refresh Card"}
+                    </button>
+                    <button
+                      type="button"
+                      className="action-btn complete"
+                      onClick={() => window.print()}
+                    >
+                      🖨️ Print Card
+                    </button>
+                  </div>
+                </div>
+
+                <div className="patient-id-card">
+                  <div className="patient-id-card-top">
+                    {/* Left: Gender Portrait */}
+                    <div className="patient-gender-photo" aria-label={`Gender avatar: ${patientProfile?.gender || "Patient"}`}>
+                      {isFemale ? (
+                        <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                          <circle cx="32" cy="32" r="30" fill="#fce7f3" />
+                          <circle cx="32" cy="24" r="10" fill="#be185d" />
+                          <path d="M16 52c0-9 7-15 16-15s16 6 16 15" fill="#db2777" />
+                        </svg>
+                      ) : (
+                        <svg width="64" height="64" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+                          <circle cx="32" cy="32" r="30" fill="#dbeafe" />
+                          <circle cx="32" cy="24" r="10" fill="#1d4ed8" />
+                          <path d="M16 52c0-9 7-15 16-15s16 6 16 15" fill="#2563eb" />
+                        </svg>
+                      )}
+                      <span className="gender-pill">
+                        {patientProfile?.gender && patientProfile.gender !== "N/A"
+                          ? patientProfile.gender
+                          : "Patient"}
+                      </span>
+                    </div>
+
+                    {/* Center: Name, Address & Metadata */}
+                    <div className="patient-id-details">
+                      <div className="patient-id-name-row">
+                        <h4>{patientDisplayName}</h4>
+                        <span className="pill-tag role-patient">@{effectiveUsername || "patient"}</span>
+                      </div>
+                      <p className="patient-id-address">
+                        <strong>Address:</strong> {patientProfile?.address || "Address not updated yet"}
+                      </p>
+                      <div className="patient-id-meta">
+                        <span><strong>Age:</strong> {patientProfile?.age ? `${patientProfile.age} yrs` : "—"}</span>
+                        <span><strong>Blood:</strong> {patientProfile?.blood_group && patientProfile.blood_group !== "N/A" ? patientProfile.blood_group : "—"}</span>
+                        <span><strong>Contact:</strong> {patientProfile?.contact_number || "—"}</span>
+                      </div>
+                    </div>
+
+                    {/* Right: Small QR with full clinical summary */}
+                    <div className="patient-id-qr">
+                      <QrCodeBox value={cardQrPayload} size={96} alt="Patient Health Card QR" />
+                      <span>Scan for summary</span>
+                    </div>
+                  </div>
+
+                  {/* Clinical Details Grid */}
+                  <div className="patient-id-clinical-grid">
+                    <div className="clinical-mini-box">
+                      <span className="mini-label">Latest Vitals</span>
+                      <strong>
+                        {latestVital
+                          ? `BP ${latestVital.blood_pressure} • HR ${latestVital.heart_rate} bpm`
+                          : "No vitals recorded"}
+                      </strong>
+                      <small>
+                        {latestVital
+                          ? `Temp ${latestVital.body_temperature}°F • SpO2 ${latestVital.spo2}%`
+                          : "Click Refresh after checkup"}
+                      </small>
+                    </div>
+
+                    <div className="clinical-mini-box">
+                      <span className="mini-label">Last Visit</span>
+                      <strong>{lastVisit ? lastVisit.doctorName : "No visits yet"}</strong>
+                      <small>
+                        {lastVisit ? `${lastVisit.date} (${lastVisit.speciality})` : "Book an OPD slot"}
+                      </small>
+                    </div>
+
+                    <div className="clinical-mini-box">
+                      <span className="mini-label">Recent Medicines</span>
+                      <strong>{latestRx ? latestRx.medicines : "No active Rx"}</strong>
+                      <small>{latestRx ? latestRx.dosage : "Issued prescriptions appear here"}</small>
+                    </div>
+
+                    <div className="clinical-mini-box">
+                      <span className="mini-label">Diagnosis / Case</span>
+                      <strong>{latestCase ? latestCase.problem_details : "No active cases"}</strong>
+                      <small>
+                        {latestCase
+                          ? `Status: ${latestCase.patient_status.replace(/_/g, " ")}`
+                          : "Lab & case notes appear here"}
+                      </small>
+                    </div>
+                  </div>
+                </div>
+              </section>
+            );
+          })()}
+
           {/* Tab 4: Available Hospital Doctors */}
-          {activeTab === "doctors" && (
+          {activeTab === "doctors" && (() => {
+            const filteredDoctors = doctorsList.filter((doc) => {
+              const matchesSearch =
+                !doctorSearch.trim() ||
+                doc.doctor_name.toLowerCase().includes(doctorSearch.toLowerCase()) ||
+                doc.doctor_type.toLowerCase().includes(doctorSearch.toLowerCase());
+              const matchesSpec =
+                doctorSpecFilter === "all" || doc.doctor_type === doctorSpecFilter;
+              return matchesSearch && matchesSpec;
+            });
+            const uniqueSpecs = Array.from(new Set(doctorsList.map((d) => d.doctor_type).filter(Boolean)));
+            return (
             <section className="dashboard-section">
               <div className="section-header">
                 <div>
@@ -845,6 +1249,25 @@ export const PatientDashboard: React.FC = () => {
                   <div className="tab-account-badge">
                     👨‍⚕️ Consulting Directory as: <strong>@{effectiveUsername || "patient"}</strong>
                   </div>
+                </div>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
+                  <input
+                    type="search"
+                    className="table-search-input"
+                    placeholder="Search doctor or speciality..."
+                    value={doctorSearch}
+                    onChange={(e) => setDoctorSearch(e.target.value)}
+                  />
+                  <select
+                    className="table-search-input"
+                    value={doctorSpecFilter}
+                    onChange={(e) => setDoctorSpecFilter(e.target.value)}
+                  >
+                    <option value="all">All Specialities</option>
+                    {uniqueSpecs.map((spec) => (
+                      <option key={spec} value={spec}>{spec}</option>
+                    ))}
+                  </select>
                 </div>
               </div>
 
@@ -865,14 +1288,14 @@ export const PatientDashboard: React.FC = () => {
                       </tr>
                     </thead>
                     <tbody>
-                      {doctorsList.length === 0 ? (
+                      {filteredDoctors.length === 0 ? (
                         <tr>
                           <td colSpan={7} className="empty-state">
-                            No doctors registered in Database.
+                            No matching doctors found.
                           </td>
                         </tr>
                       ) : (
-                        doctorsList.map((doc) => (
+                        filteredDoctors.map((doc) => (
                           <tr key={doc.id}>
                             <td><strong>#DOC-{doc.id}</strong></td>
                             <td><strong>{doc.doctor_name}</strong></td>
@@ -913,9 +1336,293 @@ export const PatientDashboard: React.FC = () => {
                 </div>
               )}
             </section>
-          )}
+            );
+          })()}
         </main>
       </div>
+
+      {/* UPI Advance Payment Popup Modal */}
+      {paymentModalOpen && (
+        <div className="upi-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="upi-modal-title">
+          <div className="upi-modal-card">
+            <div className="upi-modal-header">
+              <h3 id="upi-modal-title">
+                {paymentStep === "qr" ? "OPD Advance UPI Payment" : "Payment Successful"}
+              </h3>
+              <button
+                type="button"
+                className="upi-modal-close"
+                onClick={() => {
+                  setPaymentModalOpen(false);
+                  if (paymentStep === "success") {
+                    setActiveTab("appointments");
+                  }
+                }}
+                aria-label="Close payment modal"
+              >
+                ✕
+              </button>
+            </div>
+
+            {paymentStep === "qr" && payingAppointment ? (
+              <div className="upi-modal-body">
+                <div className="upi-summary-box">
+                  <div><span>Patient Name</span><strong>{patientDisplayName}</strong></div>
+                  <div><span>Concern / Reason</span><strong>{payingAppointment.reason || "General OPD Consultation"}</strong></div>
+                  <div><span>Doctor Name</span><strong>{payingAppointment.doctorName}</strong></div>
+                  <div><span>Doctor Fee</span><strong className="upi-fee-highlight">₹{activePayFee}</strong></div>
+                </div>
+
+                <div className="upi-qr-section">
+                  <QrCodeBox
+                    value={`upi://pay?pa=${HOSPITAL_UPI_ID}&pn=Hospital%20CRM&am=${activePayFee}&cu=INR&tn=${encodeURIComponent(`OPD ${payingAppointment.doctorName}`)}`}
+                    size={176}
+                    alt="Hospital UPI Payment QR"
+                  />
+                  <div className="upi-id-pill">
+                    <span>Hospital UPI ID:</span> <strong>{HOSPITAL_UPI_ID}</strong>
+                  </div>
+                  <p className="upi-doc-note">
+                    Paying advance OPD fee for <strong>{payingAppointment.doctorName}</strong>
+                  </p>
+                </div>
+
+                {bookingError && (
+                  <div className="doctors-error-inline" role="alert" style={{ marginBottom: "12px" }}>
+                    <span>{bookingError}</span>
+                  </div>
+                )}
+
+                <div className="upi-modal-actions">
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    onClick={() => setPaymentModalOpen(false)}
+                    disabled={isBooking}
+                    style={{ marginTop: 0 }}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    className="submit-presc-btn"
+                    onClick={handleConfirmUpiPayment}
+                    disabled={isBooking}
+                  >
+                    {isBooking ? "Confirming..." : "I Have Paid — Confirm Booking"}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              paidReceipt && (
+                <div className="upi-success-body">
+                  <div className="upi-green-tick" aria-hidden="true">✓</div>
+                  <h4>OPD Payment Confirmed!</h4>
+                  <p className="upi-success-sub">
+                    Invoice <strong>{paidReceipt.invoiceNo}</strong> • Booking <strong>{paidReceipt.bookingRef}</strong>
+                  </p>
+
+                  <div className="upi-summary-box">
+                    <div><span>Patient Name</span><strong>{paidReceipt.patientName}</strong></div>
+                    <div><span>Doctor Name</span><strong>{paidReceipt.doctorName}</strong></div>
+                    <div><span>Fee Paid</span><strong className="upi-fee-highlight">₹{paidReceipt.fee}</strong></div>
+                    <div><span>Appointment</span><strong>{paidReceipt.date} • {paidReceipt.time}</strong></div>
+                  </div>
+
+                  <div className="upi-modal-actions">
+                    <button
+                      type="button"
+                      className="submit-presc-btn"
+                      onClick={() => handleDownloadBill(paidReceipt)}
+                    >
+                      ⬇ Download Bill
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary-button"
+                      style={{ marginTop: 0 }}
+                      onClick={() => {
+                        setPaymentModalOpen(false);
+                        setActiveTab("appointments");
+                      }}
+                    >
+                      Done
+                    </button>
+                  </div>
+                </div>
+              )
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Edit Patient Profile Modal */}
+      {editProfileOpen && (
+        <div className="upi-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="edit-prof-title">
+          <div className="upi-modal-card">
+            <div className="upi-modal-header">
+              <h3 id="edit-prof-title">Update Patient Profile</h3>
+              <button
+                type="button"
+                className="upi-modal-close"
+                onClick={() => setEditProfileOpen(false)}
+                aria-label="Close edit profile modal"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSavePatientProfile} className="upi-modal-body prescription-form">
+              <div className="form-group">
+                <label htmlFor="prof-name">Full Name</label>
+                <input id="prof-name" type="text" value={profName} onChange={(e) => setProfName(e.target.value)} required />
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label htmlFor="prof-age">Age</label>
+                  <input id="prof-age" type="number" min="0" value={profAge} onChange={(e) => setProfAge(e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label htmlFor="prof-gender">Gender</label>
+                  <select id="prof-gender" value={profGender} onChange={(e) => setProfGender(e.target.value)}>
+                    <option value="Male">Male</option>
+                    <option value="Female">Female</option>
+                    <option value="Other">Other</option>
+                  </select>
+                </div>
+                <div className="form-group">
+                  <label htmlFor="prof-blood">Blood Group</label>
+                  <select id="prof-blood" value={profBlood} onChange={(e) => setProfBlood(e.target.value)}>
+                    <option value="O+">O+</option>
+                    <option value="O-">O-</option>
+                    <option value="A+">A+</option>
+                    <option value="A-">A-</option>
+                    <option value="B+">B+</option>
+                    <option value="B-">B-</option>
+                    <option value="AB+">AB+</option>
+                    <option value="AB-">AB-</option>
+                  </select>
+                </div>
+              </div>
+              <div className="form-group">
+                <label htmlFor="prof-contact">Contact Number</label>
+                <input id="prof-contact" type="text" placeholder="+91 9876543210" value={profContact} onChange={(e) => setProfContact(e.target.value)} />
+              </div>
+              <div className="form-group">
+                <label htmlFor="prof-address">Address</label>
+                <textarea id="prof-address" rows={2} placeholder="House no, Street, City" value={profAddress} onChange={(e) => setProfAddress(e.target.value)} />
+              </div>
+              <div className="upi-modal-actions">
+                <button type="button" className="secondary-button" style={{ marginTop: 0 }} onClick={() => setEditProfileOpen(false)}>
+                  Cancel
+                </button>
+                <button type="submit" className="submit-presc-btn" disabled={isSavingProfile}>
+                  {isSavingProfile ? "Saving..." : "Save Profile"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Reschedule Appointment Modal */}
+      {rescheduleApt && (
+        <div className="upi-modal-backdrop" role="dialog" aria-modal="true">
+          <div className="upi-modal-card">
+            <div className="upi-modal-header">
+              <h3>Reschedule Appointment ({rescheduleApt.id})</h3>
+              <button type="button" className="upi-modal-close" onClick={() => setRescheduleApt(null)}>✕</button>
+            </div>
+            <form
+              className="upi-modal-body prescription-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!reschedDate || !reschedTime) return;
+                const updated = await crmService.updateAppointmentDetails(rescheduleApt.id, {
+                  date: reschedDate,
+                  time_slot: reschedTime,
+                });
+                setAppointments((prev) =>
+                  prev.map((a) =>
+                    a.id === rescheduleApt.id
+                      ? { ...a, date: updated.date, time: updated.time_slot }
+                      : a
+                  )
+                );
+                setRescheduleApt(null);
+              }}
+            >
+              <div className="form-group">
+                <label>New Date</label>
+                <input type="date" min={todayDate} value={reschedDate} onChange={(e) => setReschedDate(e.target.value)} required />
+              </div>
+              <div className="form-group">
+                <label>New Time Slot</label>
+                <select value={reschedTime} onChange={(e) => setReschedTime(e.target.value)} required>
+                  <option value="09:30 AM">09:30 AM - Morning Slot</option>
+                  <option value="11:00 AM">11:00 AM - Morning Slot</option>
+                  <option value="02:30 PM">02:30 PM - Afternoon Slot</option>
+                  <option value="04:30 PM">04:30 PM - Evening Slot</option>
+                </select>
+              </div>
+              <div className="upi-modal-actions">
+                <button type="button" className="secondary-button" style={{ marginTop: 0 }} onClick={() => setRescheduleApt(null)}>Cancel</button>
+                <button type="submit" className="submit-presc-btn">Confirm Reschedule</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Doctor Rating & Feedback Modal */}
+      {feedbackApt && (
+        <div className="upi-modal-backdrop" role="dialog" aria-modal="true">
+          <div className="upi-modal-card">
+            <div className="upi-modal-header">
+              <h3>Rate {feedbackApt.doctorName}</h3>
+              <button type="button" className="upi-modal-close" onClick={() => setFeedbackApt(null)}>✕</button>
+            </div>
+            <form
+              className="upi-modal-body prescription-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                await crmService.createFeedback({
+                  patient_username: effectiveUsername || undefined,
+                  patient_name: patientDisplayName,
+                  doctor_name: feedbackApt.doctorName,
+                  appointment_ref: feedbackApt.id,
+                  rating: fbRating,
+                  comment: fbComment.trim(),
+                });
+                setFbSuccessMsg("Thank you! Your review has been submitted.");
+                setTimeout(() => {
+                  setFbSuccessMsg("");
+                  setFeedbackApt(null);
+                }, 1400);
+              }}
+            >
+              {fbSuccessMsg && <div className="alert-banner success-alert">✅ {fbSuccessMsg}</div>}
+              <div className="form-group">
+                <label>Rating</label>
+                <select value={fbRating} onChange={(e) => setFbRating(Number(e.target.value))}>
+                  <option value={5}>★★★★★ (5 - Excellent)</option>
+                  <option value={4}>★★★★☆ (4 - Very Good)</option>
+                  <option value={3}>★★★☆☆ (3 - Good)</option>
+                  <option value={2}>★★☆☆☆ (2 - Fair)</option>
+                  <option value={1}>★☆☆☆☆ (1 - Poor)</option>
+                </select>
+              </div>
+              <div className="form-group">
+                <label>Your Experience / Comment</label>
+                <textarea rows={3} placeholder="Share how your consultation went..." value={fbComment} onChange={(e) => setFbComment(e.target.value)} />
+              </div>
+              <div className="upi-modal-actions">
+                <button type="button" className="secondary-button" style={{ marginTop: 0 }} onClick={() => setFeedbackApt(null)}>Cancel</button>
+                <button type="submit" className="submit-presc-btn">Submit Review</button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

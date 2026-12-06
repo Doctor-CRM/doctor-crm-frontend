@@ -2,6 +2,14 @@ import React, { useEffect, useState, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
 import { adminService } from "../service/adminService";
+import {
+  crmService,
+  type BedWardRecord,
+  type FeedbackRecord,
+  type InvoiceRecord,
+  type InvoiceSummaryResponse,
+  type MedicineRecord,
+} from "../service/crmService";
 import { authService } from "../service/authService";
 import { getApiErrorMessage } from "../service/api";
 import { getEffectiveUsername } from "../utils/roleUtils";
@@ -36,11 +44,35 @@ export const AdminDashboard: React.FC = () => {
     | "doctors"
     | "patients"
     | "receptionists"
+    | "payments"
+    | "beds"
+    | "pharmacy"
+    | "feedback"
     | "changeUsername"
     | "addDoctor"
     | "addPatient"
     | "addUser"
   >("users");
+
+  // Payments & Doctor-Wise Monthly Revenue States
+  const [paymentMonth, setPaymentMonth] = useState<string>(() => new Date().toISOString().slice(0, 7));
+  const [allInvoices, setAllInvoices] = useState<InvoiceRecord[]>([]);
+  const [revenueSummary, setRevenueSummary] = useState<InvoiceSummaryResponse | null>(null);
+  const [isLoadingPayments, setIsLoadingPayments] = useState<boolean>(false);
+
+  // Beds, Pharmacy & Feedback States
+  const [bedsList, setBedsList] = useState<BedWardRecord[]>([]);
+  const [medicinesList, setMedicinesList] = useState<MedicineRecord[]>([]);
+  const [feedbackList, setFeedbackList] = useState<FeedbackRecord[]>([]);
+  const [newWardName, setNewWardName] = useState("");
+  const [newBedNo, setNewBedNo] = useState("");
+  const [newBedDept, setNewBedDept] = useState("General Medicine");
+  const [newMedName, setNewMedName] = useState("");
+  const [newMedCat, setNewMedCat] = useState("General");
+  const [newMedQty, setNewMedQty] = useState("50");
+  const [newMedPrice, setNewMedPrice] = useState("50");
+  const [newMedExpiry, setNewMedExpiry] = useState("2027-12-31");
+  const [newMedSupplier, setNewMedSupplier] = useState("Cipla Health");
 
   // Sub-view toggles for Doctors and Patients tabs
   const [doctorViewMode, setDoctorViewMode] = useState<"users" | "profiles">("users");
@@ -1047,7 +1079,57 @@ export const AdminDashboard: React.FC = () => {
               className={`menu-item ${activeTab === "addUser" ? "active" : ""}`}
               onClick={() => setActiveTab("addUser")}
             >
-              ➕ Register & Edit User
+              ➕ Register &amp; Edit User
+            </button>
+
+            <button
+              className={`menu-item ${activeTab === "payments" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("payments");
+                setIsLoadingPayments(true);
+                Promise.all([
+                  crmService.getInvoices(paymentMonth ? { month: paymentMonth } : undefined),
+                  crmService.getInvoiceSummary(paymentMonth || undefined),
+                ])
+                  .then(([invList, sumData]) => {
+                    setAllInvoices(invList || []);
+                    setRevenueSummary(sumData || null);
+                  })
+                  .catch(() => {})
+                  .finally(() => setIsLoadingPayments(false));
+              }}
+            >
+              💳 Payments &amp; Revenue
+            </button>
+
+            <button
+              className={`menu-item ${activeTab === "beds" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("beds");
+                crmService.getBeds().then((d) => setBedsList(d || [])).catch(() => {});
+              }}
+            >
+              🛏️ Beds &amp; Wards
+            </button>
+
+            <button
+              className={`menu-item ${activeTab === "pharmacy" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("pharmacy");
+                crmService.getMedicines().then((d) => setMedicinesList(d || [])).catch(() => {});
+              }}
+            >
+              💊 Pharmacy Inventory
+            </button>
+
+            <button
+              className={`menu-item ${activeTab === "feedback" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("feedback");
+                crmService.getFeedback().then((d) => setFeedbackList(d || [])).catch(() => {});
+              }}
+            >
+              ⭐ Patient Reviews
             </button>
           </nav>
 
@@ -2426,6 +2508,486 @@ export const AdminDashboard: React.FC = () => {
                   </button>
                 </form>
               )}
+            </section>
+          )}
+
+          {/* TAB: PAYMENTS & DOCTOR-WISE MONTHLY REVENUE */}
+          {activeTab === "payments" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Payments &amp; Doctor-Wise Monthly Revenue</h3>
+                  <div className="tab-account-badge">
+                    💳 Financial Overview • Period: <strong>{paymentMonth || "All Months"}</strong>
+                  </div>
+                </div>
+                <div className="filter-controls">
+                  <input
+                    type="month"
+                    className="table-search-input"
+                    value={paymentMonth}
+                    onChange={(e) => {
+                      const nextMonth = e.target.value;
+                      setPaymentMonth(nextMonth);
+                      setIsLoadingPayments(true);
+                      Promise.all([
+                        crmService.getInvoices(nextMonth ? { month: nextMonth } : undefined),
+                        crmService.getInvoiceSummary(nextMonth || undefined),
+                      ])
+                        .then(([invList, sumData]) => {
+                          setAllInvoices(invList || []);
+                          setRevenueSummary(sumData || null);
+                        })
+                        .finally(() => setIsLoadingPayments(false));
+                    }}
+                  />
+                  <button
+                    type="button"
+                    className="action-btn complete"
+                    onClick={() => {
+                      setPaymentMonth("");
+                      setIsLoadingPayments(true);
+                      Promise.all([
+                        crmService.getInvoices(),
+                        crmService.getInvoiceSummary(),
+                      ])
+                        .then(([invList, sumData]) => {
+                          setAllInvoices(invList || []);
+                          setRevenueSummary(sumData || null);
+                        })
+                        .finally(() => setIsLoadingPayments(false));
+                    }}
+                  >
+                    All Months
+                  </button>
+                  <button
+                    type="button"
+                    className="action-btn start"
+                    disabled={allInvoices.length === 0}
+                    onClick={() => {
+                      const header = ["Invoice No", "Date", "Patient", "Doctor", "Method", "Status", "Total Amount"];
+                      const rows = allInvoices.map((inv) => [
+                        inv.invoice_no,
+                        inv.billing_date,
+                        `"${(inv.patient_name || "").replace(/"/g, '""')}"`,
+                        `"${(inv.doctor_name || "General OPD").replace(/"/g, '""')}"`,
+                        inv.payment_method,
+                        inv.payment_status,
+                        String(inv.total_amount),
+                      ]);
+                      const csv = [header.join(","), ...rows.map((r) => r.join(","))].join("\n");
+                      const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                      const url = URL.createObjectURL(blob);
+                      const link = document.createElement("a");
+                      link.href = url;
+                      link.download = `hospital-payments-${paymentMonth || "all"}.csv`;
+                      link.click();
+                      URL.revokeObjectURL(url);
+                    }}
+                  >
+                    ⬇ Export CSV
+                  </button>
+                </div>
+              </div>
+
+              <div className="stats-grid" style={{ marginBottom: "24px" }}>
+                <div className="stat-card green">
+                  <div className="stat-icon">💰</div>
+                  <div className="stat-content">
+                    <h3>₹{revenueSummary?.total_paid ?? 0}</h3>
+                    <p>Paid Revenue ({paymentMonth || "All Time"})</p>
+                  </div>
+                </div>
+                <div className="stat-card orange">
+                  <div className="stat-icon">⏳</div>
+                  <div className="stat-content">
+                    <h3>₹{revenueSummary?.total_pending ?? 0}</h3>
+                    <p>Pending Dues</p>
+                  </div>
+                </div>
+                <div className="stat-card blue">
+                  <div className="stat-icon">🧾</div>
+                  <div className="stat-content">
+                    <h3>₹{revenueSummary?.total_revenue ?? 0}</h3>
+                    <p>Total Billed ({allInvoices.length} Bills)</p>
+                  </div>
+                </div>
+              </div>
+
+              <h4 style={{ margin: "0 0 12px" }}>Doctor-Wise Revenue Breakdown</h4>
+              <div className="table-responsive" style={{ marginBottom: "28px" }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Doctor Name</th>
+                      <th>Total Bills</th>
+                      <th>Paid Collected</th>
+                      <th>Pending</th>
+                      <th>Total Billed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {isLoadingPayments ? (
+                      <tr>
+                        <td colSpan={5} className="empty-state">Loading revenue summary...</td>
+                      </tr>
+                    ) : !revenueSummary || revenueSummary.by_doctor.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="empty-state">No payments recorded for this period.</td>
+                      </tr>
+                    ) : (
+                      revenueSummary.by_doctor.map((row) => (
+                        <tr key={row.doctor_name}>
+                          <td><strong>{row.doctor_name}</strong></td>
+                          <td>{row.invoice_count}</td>
+                          <td><strong style={{ color: "var(--success-text)" }}>₹{row.paid_amount}</strong></td>
+                          <td>₹{row.pending_amount}</td>
+                          <td><strong>₹{row.total_amount}</strong></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <h4 style={{ margin: "0 0 12px" }}>All Payments &amp; Invoices ({allInvoices.length})</h4>
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Invoice #</th>
+                      <th>Date</th>
+                      <th>Patient</th>
+                      <th>Doctor</th>
+                      <th>Method</th>
+                      <th>Status</th>
+                      <th>Amount</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {allInvoices.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">No invoices found for this period.</td>
+                      </tr>
+                    ) : (
+                      allInvoices.map((inv) => (
+                        <tr key={inv.invoice_no}>
+                          <td><strong>{inv.invoice_no}</strong></td>
+                          <td>{inv.billing_date}</td>
+                          <td>{inv.patient_name}</td>
+                          <td>{inv.doctor_name || "General OPD"}</td>
+                          <td>{inv.payment_method}</td>
+                          <td>
+                            <span className={`status-tag ${inv.payment_status === "Paid" ? "completed" : "pending"}`}>
+                              {inv.payment_status}
+                            </span>
+                          </td>
+                          <td><strong>₹{inv.total_amount}</strong></td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* TAB: HOSPITAL BEDS & WARDS */}
+          {activeTab === "beds" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Hospital Beds &amp; Wards</h3>
+                  <div className="tab-account-badge">
+                    🛏️ Real-Time Bed Occupancy &amp; Department Capacity
+                  </div>
+                </div>
+              </div>
+
+              <div className="stats-grid" style={{ marginBottom: "20px" }}>
+                <div className="stat-card green">
+                  <div className="stat-icon">🟢</div>
+                  <div className="stat-content">
+                    <h3>{bedsList.filter((b) => b.status === "Available").length}</h3>
+                    <p>Available Beds</p>
+                  </div>
+                </div>
+                <div className="stat-card orange">
+                  <div className="stat-icon">🏥</div>
+                  <div className="stat-content">
+                    <h3>{bedsList.filter((b) => b.status === "Occupied").length}</h3>
+                    <p>Occupied Beds</p>
+                  </div>
+                </div>
+                <div className="stat-card blue">
+                  <div className="stat-icon">🛏️</div>
+                  <div className="stat-content">
+                    <h3>{bedsList.length}</h3>
+                    <p>Total Hospital Beds</p>
+                  </div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newWardName.trim() || !newBedNo.trim()) {
+                    showToast("Please enter both Ward Name and Bed Number.", "error");
+                    return;
+                  }
+                  try {
+                    const created = await crmService.createBed({
+                      ward_name: newWardName.trim(),
+                      bed_number: newBedNo.trim(),
+                      department: newBedDept.trim() || "General Medicine",
+                    });
+                    setBedsList((prev) => [...prev, created]);
+                    setNewWardName("");
+                    setNewBedNo("");
+                    showToast(`Bed ${created.bed_number} added!`, "success");
+                  } catch (err) {
+                    showToast(getApiErrorMessage(err), "error");
+                  }
+                }}
+                className="prescription-form"
+                style={{ marginBottom: "22px", maxWidth: "760px", position: "relative", zIndex: 2 }}
+              >
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Ward Name</label>
+                    <input type="text" placeholder="e.g. Surgical Ward" value={newWardName} onChange={(e) => setNewWardName(e.target.value)} required />
+                  </div>
+                  <div className="form-group">
+                    <label>Bed Number</label>
+                    <input type="text" placeholder="e.g. SURG-101" value={newBedNo} onChange={(e) => setNewBedNo(e.target.value)} required />
+                  </div>
+                  <div className="form-group">
+                    <label>Department</label>
+                    <input type="text" value={newBedDept} onChange={(e) => setNewBedDept(e.target.value)} required />
+                  </div>
+                </div>
+                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }}>
+                  + Add Bed
+                </button>
+              </form>
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Bed #</th>
+                      <th>Ward</th>
+                      <th>Department</th>
+                      <th>Status</th>
+                      <th>Assigned Patient</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bedsList.map((b) => (
+                      <tr key={b.bed_number}>
+                        <td><strong>{b.bed_number}</strong></td>
+                        <td>{b.ward_name}</td>
+                        <td>{b.department}</td>
+                        <td>
+                          <span className={`status-tag ${b.status === "Available" ? "completed" : b.status === "Occupied" ? "pending" : "cancelled"}`}>
+                            {b.status}
+                          </span>
+                        </td>
+                        <td>{b.patient_name || "—"}</td>
+                        <td>
+                          {b.status !== "Available" ? (
+                            <button
+                              type="button"
+                              className="action-btn start"
+                              onClick={async () => {
+                                const updated = await crmService.updateBed(b.bed_number, { status: "Available", patient_name: "" });
+                                setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                              }}
+                            >
+                              Release Bed
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              className="action-btn complete"
+                              onClick={async () => {
+                                const updated = await crmService.updateBed(b.bed_number, { status: "Maintenance", patient_name: "" });
+                                setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                              }}
+                            >
+                              Maintenance
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* TAB: PHARMACY INVENTORY */}
+          {activeTab === "pharmacy" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Pharmacy &amp; Medicine Inventory</h3>
+                  <div className="tab-account-badge">
+                    💊 Low Stock Alerts (&lt; 15 units): <strong>{medicinesList.filter((m) => m.stock_qty < 15).length}</strong>
+                  </div>
+                </div>
+              </div>
+
+              <form
+                onSubmit={async (e) => {
+                  e.preventDefault();
+                  if (!newMedName.trim()) {
+                    showToast("Please enter Medicine Name.", "error");
+                    return;
+                  }
+                  try {
+                    const created = await crmService.createMedicine({
+                      name: newMedName.trim(),
+                      category: newMedCat.trim(),
+                      stock_qty: parseInt(newMedQty, 10) || 0,
+                      unit_price: parseFloat(newMedPrice) || 0,
+                      expiry_date: newMedExpiry,
+                      supplier: newMedSupplier.trim(),
+                    });
+                    setMedicinesList((prev) => [...prev, created]);
+                    setNewMedName("");
+                    showToast(`${created.name} added to pharmacy!`, "success");
+                  } catch (err) {
+                    showToast(getApiErrorMessage(err), "error");
+                  }
+                }}
+                className="prescription-form"
+                style={{ marginBottom: "22px", position: "relative", zIndex: 2 }}
+              >
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Medicine Name</label>
+                    <input type="text" placeholder="e.g. Ibuprofen 400mg" value={newMedName} onChange={(e) => setNewMedName(e.target.value)} required />
+                  </div>
+                  <div className="form-group">
+                    <label>Category</label>
+                    <input type="text" value={newMedCat} onChange={(e) => setNewMedCat(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label>Stock Qty</label>
+                    <input type="number" min="0" value={newMedQty} onChange={(e) => setNewMedQty(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label>Price (₹)</label>
+                    <input type="number" min="0" value={newMedPrice} onChange={(e) => setNewMedPrice(e.target.value)} />
+                  </div>
+                </div>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label>Expiry Date</label>
+                    <input type="date" value={newMedExpiry} onChange={(e) => setNewMedExpiry(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label>Supplier</label>
+                    <input type="text" value={newMedSupplier} onChange={(e) => setNewMedSupplier(e.target.value)} />
+                  </div>
+                </div>
+                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }}>
+                  + Add Medicine
+                </button>
+              </form>
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Medicine</th>
+                      <th>Category</th>
+                      <th>Stock</th>
+                      <th>Unit Price</th>
+                      <th>Expiry</th>
+                      <th>Supplier</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {medicinesList.map((m) => (
+                      <tr key={m.name}>
+                        <td><strong>{m.name}</strong></td>
+                        <td>{m.category}</td>
+                        <td>
+                          <span className={`status-tag ${m.stock_qty < 15 ? "cancelled" : "completed"}`}>
+                            {m.stock_qty} units {m.stock_qty < 15 ? "(Low)" : ""}
+                          </span>
+                        </td>
+                        <td><strong>₹{m.unit_price}</strong></td>
+                        <td>{m.expiry_date}</td>
+                        <td>{m.supplier}</td>
+                        <td>
+                          <button
+                            type="button"
+                            className="action-btn start"
+                            onClick={async () => {
+                              if (!m.ID) return;
+                              const updated = await crmService.updateMedicineStock(m.ID, m.stock_qty + 25);
+                              setMedicinesList((prev) => prev.map((x) => (x.ID === m.ID ? updated : x)));
+                            }}
+                          >
+                            +25 Restock
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
+          {/* TAB: PATIENT RATINGS & REVIEWS */}
+          {activeTab === "feedback" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Patient Ratings &amp; Feedback</h3>
+                  <div className="tab-account-badge">
+                    ⭐ Consultation Quality &amp; Patient Satisfaction
+                  </div>
+                </div>
+              </div>
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Patient</th>
+                      <th>Doctor</th>
+                      <th>Appointment Ref</th>
+                      <th>Rating</th>
+                      <th>Comment</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {feedbackList.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="empty-state">No patient reviews submitted yet.</td>
+                      </tr>
+                    ) : (
+                      feedbackList.map((fb, idx) => (
+                        <tr key={fb.ID || idx}>
+                          <td><strong>{fb.patient_name}</strong></td>
+                          <td>{fb.doctor_name}</td>
+                          <td>{fb.appointment_ref || "—"}</td>
+                          <td><strong>{"★".repeat(fb.rating)}{"☆".repeat(5 - fb.rating)}</strong> ({fb.rating}/5)</td>
+                          <td>{fb.comment || "—"}</td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
             </section>
           )}
         </main>

@@ -34,7 +34,7 @@ export const DoctorDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"appointments" | "prescription" | "vitals" | "patients">("appointments");
+  const [activeTab, setActiveTab] = useState<"appointments" | "prescription" | "vitals" | "patients" | "profile">("appointments");
   const [isAvailable, setIsAvailable] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
@@ -58,6 +58,14 @@ export const DoctorDashboard: React.FC = () => {
   const [caseTests, setCaseTests] = useState("");
   const [caseStatus, setCaseStatus] = useState<PatientCaseRecord["patient_status"]>("pending");
   const [clinicalMsg, setClinicalMsg] = useState("");
+
+  // Doctor Profile & Consultation Fee State
+  const [docName, setDocName] = useState(user?.name || effectiveUsername || "");
+  const [docType, setDocType] = useState("general_physician");
+  const [docExp, setDocExp] = useState("0");
+  const [docFee, setDocFee] = useState("500");
+  const [docAbilities, setDocAbilities] = useState("");
+  const [docProfileMsg, setDocProfileMsg] = useState("");
 
   // Prescription Form State
   const [prescPatient, setPrescPatient] = useState("");
@@ -116,10 +124,43 @@ export const DoctorDashboard: React.FC = () => {
 
       setVitalsList(vitalsData || []);
       setCasesList(casesData || []);
+
+      if (user?.id) {
+        const myProf = await adminService.getDoctorData(user.id).catch(() => []);
+        if (myProf && myProf.length > 0) {
+          const p = myProf[0];
+          setDocName(p.doctor_name || user.name || effectiveUsername || "");
+          setDocType(p.doctor_type || "general_physician");
+          setDocExp(String(p.experience_years ?? 0));
+          setDocFee(String(p.consultation_fee ?? 500));
+          setDocAbilities(p.doctor_abilities || "");
+          setIsAvailable(p.availability_status !== "busy" && p.availability_status !== "unavailable");
+        }
+      }
     } catch (err) {
       console.warn("Failed to fetch doctor appointments/prescriptions:", getApiErrorMessage(err));
     }
-  }, [user?.name, effectiveUsername]);
+  }, [user?.name, user?.id, effectiveUsername]);
+
+  const handleSaveMyDoctorProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!user?.id || !docName.trim()) return;
+    try {
+      await adminService.saveDoctorProfile({
+        user_id: user.id,
+        doctor_name: docName.trim(),
+        doctor_type: docType,
+        experience_years: parseInt(docExp, 10) || 0,
+        consultation_fee: parseFloat(docFee) || 0,
+        doctor_abilities: docAbilities.trim(),
+        availability_status: isAvailable ? "available" : "busy",
+      });
+      setDocProfileMsg("Doctor profile & consultation fee saved!");
+      setTimeout(() => setDocProfileMsg(""), 2500);
+    } catch (err) {
+      setDocProfileMsg(`Error: ${getApiErrorMessage(err)}`);
+    }
+  };
 
   const handleSaveVital = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -336,6 +377,12 @@ export const DoctorDashboard: React.FC = () => {
               onClick={() => setActiveTab("patients")}
             >
               📁 Patient Directory ({patientsList.length})
+            </button>
+            <button
+              className={`menu-item ${activeTab === "profile" ? "active" : ""}`}
+              onClick={() => setActiveTab("profile")}
+            >
+              ⚙️ Profile &amp; Fee
             </button>
           </nav>
 
@@ -795,6 +842,73 @@ export const DoctorDashboard: React.FC = () => {
                   </div>
                 </div>
               )}
+            </section>
+          )}
+
+          {/* Tab: Doctor Profile & Consultation Fee */}
+          {activeTab === "profile" && (
+            <section className="dashboard-section form-section">
+              <div className="section-header">
+                <div>
+                  <h3>My Doctor Profile &amp; Consultation Fee</h3>
+                  <div className="tab-account-badge">
+                    ⚙️ Public Directory Settings for: <strong>@{effectiveUsername || "doctor"}</strong>
+                  </div>
+                </div>
+              </div>
+
+              {docProfileMsg && (
+                <div className="alert-banner success-alert" role="status" aria-live="polite">
+                  ✅ {docProfileMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleSaveMyDoctorProfile} className="prescription-form">
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="doc-prof-name">Display Name</label>
+                    <input id="doc-prof-name" type="text" value={docName} onChange={(e) => setDocName(e.target.value)} required />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="doc-prof-type">Speciality</label>
+                    <select id="doc-prof-type" value={docType} onChange={(e) => setDocType(e.target.value)}>
+                      <option value="general_physician">General Physician</option>
+                      <option value="cardiologist">Cardiologist</option>
+                      <option value="dermatologist">Dermatologist</option>
+                      <option value="neurologist">Neurologist</option>
+                      <option value="pediatrician">Pediatrician</option>
+                      <option value="orthopedic">Orthopedic</option>
+                      <option value="other">Other</option>
+                    </select>
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="doc-prof-exp">Experience (Years)</label>
+                    <input id="doc-prof-exp" type="number" min="0" value={docExp} onChange={(e) => setDocExp(e.target.value)} />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="doc-prof-fee">Consultation Fee (₹)</label>
+                    <input id="doc-prof-fee" type="number" min="0" value={docFee} onChange={(e) => setDocFee(e.target.value)} required />
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="doc-prof-abilities">Clinical Expertise &amp; Degrees</label>
+                  <textarea
+                    id="doc-prof-abilities"
+                    rows={3}
+                    placeholder="e.g. MBBS, MD — Echocardiography & Hypertension Management"
+                    value={docAbilities}
+                    onChange={(e) => setDocAbilities(e.target.value)}
+                  />
+                </div>
+
+                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }}>
+                  Save Profile &amp; Fee
+                </button>
+              </form>
             </section>
           )}
 

@@ -3,6 +3,7 @@ import "./Home.css";
 import { useAuthStore } from "../store/useAuthStore";
 import { getRoleDashboardPath, formatRoleName, getEffectiveUsername } from "../utils/roleUtils";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
+import heroImg from "../assets/hero-healthcare.svg";
 import ThemeToggle from "../components/ThemeToggle";
 
 function Home() {
@@ -60,44 +61,56 @@ function Home() {
 
       {/* Hero Section */}
       <main className="hero-section">
-        <div className="hero-content">
-          {isAuthenticated ? (
-            <div className="hero-badge">
-              👋 Active Session: <strong>@{effectiveUsername}</strong> ({formatRoleName(user?.role)})
-            </div>
-          ) : (
-            <div className="hero-badge">🏥 Trusted Healthcare Management</div>
-          )}
-          <h1 className="hero-title">
-            Smart Healthcare,<br />
-            <span className="hero-title-accent">Simplified.</span>
-          </h1>
-          <p className="hero-subtitle">
-            A complete CRM platform for hospitals — manage doctors, patients,
-            appointments, and staff all in one place. Built for modern healthcare.
-          </p>
-          <div className="hero-actions">
+        <div className="hero-split">
+          <div className="hero-content">
             {isAuthenticated ? (
-              <Link to={userDashboardPath} className="btn-primary">
-                Go to Dashboard 🚀
-              </Link>
+              <div className="hero-badge">
+                👋 Active Session: <strong>@{effectiveUsername}</strong> ({formatRoleName(user?.role)})
+              </div>
             ) : (
-              <>
-                <Link to="/signup" className="btn-primary">
-                  Get Started — It's Free
-                </Link>
-                <Link to="/login" className="btn-outline">
-                  Sign In to Portal
-                </Link>
-              </>
+              <div className="hero-badge">🏥 Trusted Healthcare Management</div>
             )}
+            <h1 className="hero-title">
+              Smart Healthcare,<br />
+              <span className="hero-title-accent">Simplified.</span>
+            </h1>
+            <p className="hero-subtitle">
+              A complete CRM platform for hospitals — manage doctors, patients,
+              appointments, and staff all in one place. Built for modern healthcare.
+            </p>
+            <div className="hero-actions">
+              {isAuthenticated ? (
+                <Link to={userDashboardPath} className="btn-primary">
+                  Go to Dashboard 🚀
+                </Link>
+              ) : (
+                <>
+                  <Link to="/signup" className="btn-primary">
+                    Get Started — It's Free
+                  </Link>
+                  <Link to="/login" className="btn-outline">
+                    Sign In to Portal
+                  </Link>
+                </>
+              )}
+            </div>
+
+            <div className="hero-highlights" aria-label="Platform highlights">
+              <span>✓ 4 Role-Based Portals</span>
+              <span>✓ Live OPD Queue &amp; Tokens</span>
+              <span>✓ Vitals, Lab Cases &amp; Digital Rx</span>
+              <span>✓ Integrated OPD Billing</span>
+            </div>
           </div>
 
-          <div className="hero-highlights" aria-label="Platform highlights">
-            <span>✓ 4 Role-Based Portals</span>
-            <span>✓ Live OPD Queue &amp; Tokens</span>
-            <span>✓ Vitals, Lab Cases &amp; Digital Rx</span>
-            <span>✓ Integrated OPD Billing</span>
+          <div className="hero-visual">
+            <img
+              src={heroImg}
+              alt="Hospital CRM clinical operations preview"
+              className="hero-illustration"
+              width={480}
+              height={340}
+            />
           </div>
         </div>
 
