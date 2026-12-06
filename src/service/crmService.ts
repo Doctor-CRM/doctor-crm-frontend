@@ -11,7 +11,7 @@ export interface AppointmentRecord {
   time_slot: string;
   reason?: string;
   location: string;
-  status: "Confirmed" | "Waiting" | "In Consultation" | "Completed" | "Cancelled";
+  status: "Pending Approval" | "Approved" | "Confirmed" | "Waiting" | "In Consultation" | "Completed" | "Cancelled";
   type?: "Follow-up" | "New Checkup" | "Emergency";
 }
 
@@ -144,6 +144,52 @@ export interface CreateInvoicePayload {
   payment_status?: "Pending" | "Paid";
 }
 
+export interface DoctorRevenueRow {
+  doctor_name: string;
+  invoice_count: number;
+  paid_amount: number;
+  pending_amount: number;
+  total_amount: number;
+}
+
+export interface InvoiceSummaryResponse {
+  month: string;
+  total_paid: number;
+  total_pending: number;
+  total_revenue: number;
+  by_doctor: DoctorRevenueRow[];
+}
+
+export interface BedWardRecord {
+  ID?: number;
+  ward_name: string;
+  bed_number: string;
+  department: string;
+  status: "Available" | "Occupied" | "Maintenance";
+  patient_name?: string;
+}
+
+export interface MedicineRecord {
+  ID?: number;
+  name: string;
+  category: string;
+  stock_qty: number;
+  unit_price: number;
+  expiry_date: string;
+  supplier: string;
+}
+
+export interface FeedbackRecord {
+  ID?: number;
+  CreatedAt?: string;
+  patient_username?: string;
+  patient_name: string;
+  doctor_name: string;
+  appointment_ref?: string;
+  rating: number;
+  comment: string;
+}
+
 export const crmService = {
   getAppointments: async (params?: { patient_username?: string; doctor_name?: string }): Promise<AppointmentRecord[]> => {
     const response = await api.get<{ data: AppointmentRecord[] }>("/api/v1/appointments", { params });
@@ -157,6 +203,14 @@ export const crmService = {
 
   updateAppointmentStatus: async (idOrRef: string | number, status: string): Promise<AppointmentRecord> => {
     const response = await api.patch<{ data: AppointmentRecord }>(`/api/v1/appointments/${idOrRef}/status`, { status });
+    return response.data.data;
+  },
+
+  updateAppointmentDetails: async (
+    idOrRef: string | number,
+    payload: { doctor_name?: string; speciality?: string; date?: string; time_slot?: string; status?: string }
+  ): Promise<AppointmentRecord> => {
+    const response = await api.patch<{ data: AppointmentRecord }>(`/api/v1/appointments/${idOrRef}`, payload);
     return response.data.data;
   },
 
@@ -214,9 +268,16 @@ export const crmService = {
     return response.data.data;
   },
 
-  getInvoices: async (params?: { patient_username?: string; patient_name?: string }): Promise<InvoiceRecord[]> => {
+  getInvoices: async (params?: { patient_username?: string; patient_name?: string; month?: string }): Promise<InvoiceRecord[]> => {
     const response = await api.get<{ data: InvoiceRecord[] }>("/api/v1/invoices", { params });
     return response.data?.data || [];
+  },
+
+  getInvoiceSummary: async (month?: string): Promise<InvoiceSummaryResponse> => {
+    const response = await api.get<{ data: InvoiceSummaryResponse }>("/api/v1/invoices/summary", {
+      params: month ? { month } : undefined,
+    });
+    return response.data.data;
   },
 
   createInvoice: async (payload: CreateInvoicePayload): Promise<InvoiceRecord> => {
@@ -228,6 +289,62 @@ export const crmService = {
     const response = await api.patch<{ data: InvoiceRecord }>(`/api/v1/invoices/${idOrNo}/pay`, {
       payment_method: paymentMethod,
     });
+    return response.data.data;
+  },
+
+  getBeds: async (): Promise<BedWardRecord[]> => {
+    const response = await api.get<{ data: BedWardRecord[] }>("/api/v1/beds");
+    return response.data?.data || [];
+  },
+
+  createBed: async (payload: { ward_name: string; bed_number: string; department: string; status?: string }): Promise<BedWardRecord> => {
+    const response = await api.post<{ data: BedWardRecord }>("/api/v1/beds", payload);
+    return response.data.data;
+  },
+
+  updateBed: async (idOrNumber: string | number, payload: { status?: string; patient_name?: string }): Promise<BedWardRecord> => {
+    const response = await api.patch<{ data: BedWardRecord }>(`/api/v1/beds/${idOrNumber}`, payload);
+    return response.data.data;
+  },
+
+  getMedicines: async (): Promise<MedicineRecord[]> => {
+    const response = await api.get<{ data: MedicineRecord[] }>("/api/v1/medicines");
+    return response.data?.data || [];
+  },
+
+  createMedicine: async (payload: {
+    name: string;
+    category: string;
+    stock_qty: number;
+    unit_price: number;
+    expiry_date: string;
+    supplier: string;
+  }): Promise<MedicineRecord> => {
+    const response = await api.post<{ data: MedicineRecord }>("/api/v1/medicines", payload);
+    return response.data.data;
+  },
+
+  updateMedicineStock: async (id: number | string, stockQty: number): Promise<MedicineRecord> => {
+    const response = await api.patch<{ data: MedicineRecord }>(`/api/v1/medicines/${id}/stock`, { stock_qty: stockQty });
+    return response.data.data;
+  },
+
+  getFeedback: async (doctorName?: string): Promise<FeedbackRecord[]> => {
+    const response = await api.get<{ data: FeedbackRecord[] }>("/api/v1/feedback", {
+      params: doctorName ? { doctor_name: doctorName } : undefined,
+    });
+    return response.data?.data || [];
+  },
+
+  createFeedback: async (payload: {
+    patient_username?: string;
+    patient_name: string;
+    doctor_name: string;
+    appointment_ref?: string;
+    rating: number;
+    comment: string;
+  }): Promise<FeedbackRecord> => {
+    const response = await api.post<{ data: FeedbackRecord }>("/api/v1/feedback", payload);
     return response.data.data;
   },
 };
