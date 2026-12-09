@@ -97,7 +97,7 @@ function Login() {
   const validateLoginForm = (): boolean => {
     const errors: LoginFormErrors = {};
     if (!username.trim()) {
-      errors.username = "Username is required";
+      errors.username = "Username or email is required";
     }
     if (!password) {
       errors.password = "Password is required";
@@ -303,7 +303,7 @@ function Login() {
 
           {viewMode === "login" ? (
             <>
-              <div className="auth-mode-tabs" role="tablist" aria-label="Sign In or Patient Registration">
+              <div className="auth-mode-tabs" role="tablist" aria-label="Login or Patient Registration">
                 <button
                   type="button"
                   role="tab"
@@ -311,7 +311,7 @@ function Login() {
                   className={`auth-mode-tab ${authOption === "staff" ? "active" : ""}`}
                   onClick={() => setAuthOption("staff")}
                 >
-                  Sign In
+                  Login
                 </button>
                 <button
                   type="button"
@@ -323,16 +323,16 @@ function Login() {
                     setRegGeneratedUsername("");
                   }}
                 >
-                  Register (Patient)
+                  Register as Patient
                 </button>
               </div>
 
               {authOption === "staff" ? (
                 <>
                   <div className="login-heading">
-                    <span className="portal-pill">Role-Verified Portal Sign In</span>
-                    <h2 id="login-form-title">Welcome back</h2>
-                    <p>Sign in with your username and password. Doctor, Receptionist &amp; Admin portals open only when assigned by Admin.</p>
+                    <span className="portal-pill">Patient &amp; Staff Login</span>
+                    <h2 id="login-form-title">Login to Your Portal</h2>
+                    <p>Enter your Username or Email and Password. Doctor, Receptionist &amp; Admin portals open automatically when assigned by Admin.</p>
                   </div>
 
                   {errorMessage && (
@@ -345,14 +345,14 @@ function Login() {
               <form onSubmit={handleLogin} aria-labelledby="login-form-title" noValidate>
                 <div className="form-group">
                   <label htmlFor="username">
-                    Username <span className="required-mark" aria-hidden="true">*</span>
+                    Username or Email <span className="required-mark" aria-hidden="true">*</span>
                   </label>
                   <input
                     ref={usernameRef}
                     id="username"
                     name="username"
                     type="text"
-                    placeholder="Enter your username"
+                    placeholder="Enter your username or email"
                     value={username}
                     onChange={(e) => {
                       setUsername(e.target.value);
@@ -443,10 +443,10 @@ function Login() {
                   {loginMutation.isPending ? (
                     <>
                       <span className="spinner" aria-hidden="true" />
-                      <span>Signing in...</span>
+                      <span>Logging in...</span>
                     </>
                   ) : (
-                    "Sign In"
+                    "Login"
                   )}
                 </button>
               </form>
@@ -484,7 +484,7 @@ function Login() {
                       setRegGeneratedUsername("");
                     }}
                   >
-                    Proceed to Sign In
+                    Go to Login
                   </button>
                 </div>
               ) : (
@@ -597,7 +597,7 @@ function Login() {
                       className="forgot-password-link"
                       onClick={() => setAuthOption("staff")}
                     >
-                      Sign In
+                      Login
                     </button>
                   </p>
                 </>
@@ -751,7 +751,7 @@ function Login() {
                     onClick={() => setViewMode("login")}
                     disabled={forgotPending}
                   >
-                    ← Back to Sign In
+                    ← Back to Login
                   </button>
                 </form>
               )}

@@ -111,7 +111,7 @@ function Signup() {
           </div>
 
           <p className="login-message">
-            Use this username to sign in as a <strong>Patient</strong>. If you are a Doctor or Receptionist, ask your Hospital Admin to change your role after signing up.
+            Use this username (or your registered email) to login as a <strong>Patient</strong>. If you are a Doctor or Receptionist, ask your Hospital Admin to change your role after signing up.
           </p>
 
           <Link to="/login" className="login-button-link">
