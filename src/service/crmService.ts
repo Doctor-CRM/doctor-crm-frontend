@@ -275,9 +275,11 @@ export interface FeedbackRecord {
   comment: string;
 }
 
-const fetchPdfBlob = async (endpoint: string): Promise<Blob> => {
+const fetchPdfBlob = async (endpoint: string, postPayload?: unknown): Promise<Blob> => {
   try {
-    const response = await api.get<Blob>(endpoint, { responseType: "blob" });
+    const response = postPayload
+      ? await api.post<Blob>(endpoint, postPayload, { responseType: "blob" })
+      : await api.get<Blob>(endpoint, { responseType: "blob" });
     return new Blob([response.data], { type: "application/pdf" });
   } catch (err) {
     if (axios.isAxiosError(err) && err.response?.data instanceof Blob) {
@@ -297,8 +299,12 @@ const fetchPdfBlob = async (endpoint: string): Promise<Blob> => {
   }
 };
 
-const triggerPdfDownload = async (endpoint: string, filename: string): Promise<void> => {
-  const blob = await fetchPdfBlob(endpoint);
+const triggerPdfDownload = async (
+  endpoint: string,
+  filename: string,
+  postPayload?: unknown
+): Promise<void> => {
+  const blob = await fetchPdfBlob(endpoint, postPayload);
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
@@ -309,8 +315,8 @@ const triggerPdfDownload = async (endpoint: string, filename: string): Promise<v
   setTimeout(() => URL.revokeObjectURL(url), 10000);
 };
 
-const triggerPdfPrint = async (endpoint: string): Promise<void> => {
-  const blob = await fetchPdfBlob(endpoint);
+const triggerPdfPrint = async (endpoint: string, postPayload?: unknown): Promise<void> => {
+  const blob = await fetchPdfBlob(endpoint, postPayload);
   const blobUrl = URL.createObjectURL(blob);
   const printWindow = window.open(blobUrl, "_blank", "noopener");
   if (printWindow) {
@@ -456,6 +462,16 @@ export const crmService = {
 
   printInvoicePDF: (idOrNo: string | number): Promise<void> =>
     triggerPdfPrint(`/api/v1/invoices/${encodeURIComponent(String(idOrNo))}/pdf?inline=1`),
+
+  downloadInstantInvoiceSlipPDF: (payload: CreateInvoicePayload): Promise<void> =>
+    triggerPdfDownload(
+      "/api/v1/invoices/slip/pdf",
+      `Fee-Slip-${new Date().toISOString().slice(0, 10)}.pdf`,
+      payload
+    ),
+
+  printInstantInvoiceSlipPDF: (payload: CreateInvoicePayload): Promise<void> =>
+    triggerPdfPrint("/api/v1/invoices/slip/pdf?inline=1", payload),
 
   downloadPrescriptionPDF: (idOrRxId: string | number): Promise<void> =>
     triggerPdfDownload(

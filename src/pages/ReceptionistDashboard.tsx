@@ -7,6 +7,7 @@ import {
   type AppointmentRecord,
   type BedRequestRecord,
   type BedWardRecord,
+  type CreateInvoicePayload,
   type InvoiceRecord,
   type MedicineRecord,
 } from "../service/crmService";
@@ -226,48 +227,60 @@ export const ReceptionistDashboard: React.FC = () => {
   const billNet = Math.max(0, billSubTotal - (parseFloat(billDiscount) || 0));
   const billEstimatedTotal = billNet + (billNet * (parseFloat(billTaxPercent) || 0)) / 100;
 
-  const handleCreateInvoice = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const buildInvoicePayloadFromForm = (): CreateInvoicePayload | null => {
     setBillError("");
     setBillMsg("");
     if (!billPatientName.trim()) {
       setBillError("Patient name is required.");
-      return;
+      return null;
     }
     if (billEstimatedTotal <= 0) {
       setBillError("Invoice total amount must be greater than ₹0.");
-      return;
+      return null;
     }
     const matchedPatient = patientsList.find((p) => String(p.user_id) === billPatientUserId);
     const matchedDoctor = doctorsList.find((d) => d.doctor_name === billDoctorName);
+    return {
+      patient_name: billPatientName.trim(),
+      patient_age: matchedPatient?.age || undefined,
+      patient_gender: matchedPatient?.gender !== "N/A" ? matchedPatient?.gender : undefined,
+      patient_phone: matchedPatient?.contact_number || undefined,
+      doctor_name: billDoctorName,
+      department: matchedDoctor?.doctor_type || undefined,
+      description: billDesc.trim() || "OPD Consultation",
+      consultation_fee: parseFloat(billConsultFee) || 0,
+      lab_charges: parseFloat(billLabFee) || 0,
+      medicine_charges: parseFloat(billMedicineFee) || 0,
+      room_charges: parseFloat(billRoomFee) || 0,
+      discount: parseFloat(billDiscount) || 0,
+      tax_percent: parseFloat(billTaxPercent) || 0,
+      payment_method: billMethod,
+      payment_status: billStatus,
+    };
+  };
+
+  const handleInstantSlipSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await handleInstantInvoiceSlip("download");
+  };
+
+  const handleInstantInvoiceSlip = async (mode: "download" | "print") => {
+    const payload = buildInvoicePayloadFromForm();
+    if (!payload) return;
+
     setIsCreatingBill(true);
     try {
-      const saved = await crmService.createInvoice({
-        patient_name: billPatientName.trim(),
-        patient_age: matchedPatient?.age || undefined,
-        patient_gender: matchedPatient?.gender !== "N/A" ? matchedPatient?.gender : undefined,
-        patient_phone: matchedPatient?.contact_number || undefined,
-        doctor_name: billDoctorName,
-        department: matchedDoctor?.doctor_type || undefined,
-        description: billDesc.trim() || "OPD Consultation",
-        consultation_fee: parseFloat(billConsultFee) || 0,
-        lab_charges: parseFloat(billLabFee) || 0,
-        medicine_charges: parseFloat(billMedicineFee) || 0,
-        room_charges: parseFloat(billRoomFee) || 0,
-        discount: parseFloat(billDiscount) || 0,
-        tax_percent: parseFloat(billTaxPercent) || 0,
-        payment_method: billMethod,
-        payment_status: billStatus,
-      });
-      setInvoicesList((prev) => [saved, ...prev]);
-      setBillPatientUserId("");
-      setBillPatientName("");
-      setBillLabFee("0");
-      setBillMedicineFee("0");
-      setBillRoomFee("0");
-      setBillDiscount("0");
-      setBillMsg(`Invoice ${saved.invoice_no} created (₹${saved.total_amount.toFixed(2)})!`);
-      setTimeout(() => setBillMsg(""), 2500);
+      if (mode === "download") {
+        await crmService.downloadInstantInvoiceSlipPDF(payload);
+      } else {
+        await crmService.printInstantInvoiceSlipPDF(payload);
+      }
+      setBillMsg(
+        `Instant A4 Fee Slip PDF for "${billPatientName.trim()}" ${
+          mode === "download" ? "downloaded" : "opened for A4 print"
+        } — NOT saved to DB.`
+      );
+      setTimeout(() => setBillMsg(""), 3500);
     } catch (err) {
       setBillError(getApiErrorMessage(err));
     } finally {
@@ -976,7 +989,21 @@ export const ReceptionistDashboard: React.FC = () => {
                 </div>
               )}
 
-              <form onSubmit={handleCreateInvoice} className="prescription-form" style={{ marginBottom: "28px", maxWidth: "920px" }}>
+              <div
+                style={{
+                  padding: "10px 14px",
+                  marginBottom: "14px",
+                  borderRadius: "8px",
+                  background: "rgba(15, 118, 110, 0.1)",
+                  border: "1px solid rgba(15, 118, 110, 0.3)",
+                  fontSize: "13px",
+                  color: "var(--text-primary)",
+                }}
+              >
+                📄 <strong>Direct Slip Generator (No DB Storage):</strong> Form data se turant A4 Fee Slip PDF generate aur print hota hai — manual slips DB mein store nahi kiye jaate.
+              </div>
+
+              <form onSubmit={handleInstantSlipSubmit} className="prescription-form" style={{ marginBottom: "28px", maxWidth: "920px" }}>
                 <div className="form-row">
                   <div className="form-group">
                     <label htmlFor="bill-patient-select">Registered Patient (Optional)</label>
@@ -1131,9 +1158,25 @@ export const ReceptionistDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }} disabled={isCreatingBill}>
-                  {isCreatingBill ? "Generating..." : `Generate Hospital Invoice (₹${billEstimatedTotal.toFixed(2)})`}
-                </button>
+                <div style={{ display: "flex", gap: "10px", flexWrap: "wrap", alignItems: "center" }}>
+                  <button
+                    type="submit"
+                    className="submit-presc-btn"
+                    style={{ background: "#0f766e" }}
+                    disabled={isCreatingBill}
+                  >
+                    {isCreatingBill ? "Generating Slip..." : `⬇ Generate & Download Slip PDF (₹${billEstimatedTotal.toFixed(2)})`}
+                  </button>
+                  <button
+                    type="button"
+                    className="action-btn"
+                    style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none", padding: "10px 16px", fontWeight: 600 }}
+                    disabled={isCreatingBill}
+                    onClick={() => handleInstantInvoiceSlip("print")}
+                  >
+                    🖨️ Generate &amp; Print A4
+                  </button>
+                </div>
               </form>
 
               <div className="table-responsive">
