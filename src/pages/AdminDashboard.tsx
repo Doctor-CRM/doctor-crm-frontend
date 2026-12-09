@@ -10,9 +10,8 @@ import {
   type InvoiceSummaryResponse,
   type MedicineRecord,
 } from "../service/crmService";
-import { authService } from "../service/authService";
 import { getApiErrorMessage } from "../service/api";
-import { getEffectiveUsername } from "../utils/roleUtils";
+import { getEffectiveUsername, getEffectiveDisplayName } from "../utils/roleUtils";
 import "./AdminDashboard.css";
 import type { UserRole } from "../types/auth";
 import type {
@@ -73,6 +72,14 @@ export const AdminDashboard: React.FC = () => {
   const [newMedPrice, setNewMedPrice] = useState("50");
   const [newMedExpiry, setNewMedExpiry] = useState("2027-12-31");
   const [newMedSupplier, setNewMedSupplier] = useState("Cipla Health");
+  const [editingMedicine, setEditingMedicine] = useState<MedicineRecord | null>(null);
+  const [editMedName, setEditMedName] = useState("");
+  const [editMedCat, setEditMedCat] = useState("");
+  const [editMedQty, setEditMedQty] = useState("0");
+  const [editMedPrice, setEditMedPrice] = useState("0");
+  const [editMedExpiry, setEditMedExpiry] = useState("");
+  const [editMedSupplier, setEditMedSupplier] = useState("");
+  const [isSavingMedEdit, setIsSavingMedEdit] = useState(false);
 
   // Sub-view toggles for Doctors and Patients tabs
   const [doctorViewMode, setDoctorViewMode] = useState<"users" | "profiles">("users");
@@ -110,6 +117,8 @@ export const AdminDashboard: React.FC = () => {
   const [isRefreshing, setIsRefreshing] = useState<boolean>(false);
   const [isLoadingUsers, setIsLoadingUsers] = useState<boolean>(true);
   const [updatingUserId, setUpdatingUserId] = useState<string | number | null>(null);
+  const [deletingUser, setDeletingUser] = useState<AdminUser | null>(null);
+  const [isDeletingUser, setIsDeletingUser] = useState<boolean>(false);
 
   const [toast, setToast] = useState<{
     message: string;
@@ -347,15 +356,17 @@ export const AdminDashboard: React.FC = () => {
 
   // Initial load
   useEffect(() => {
-    checkBackendHealth();
-    fetchUsersAndSummary();
-    fetchAllDoctors();
-    fetchAllPatients();
-    fetchAllReceptionists();
-    fetchDoctorProfiles();
-    fetchPatientProfiles();
-    const initTime = new Date().toLocaleTimeString();
-    setLastSyncedTime(initTime);
+    const timer = window.setTimeout(() => {
+      void checkBackendHealth();
+      void fetchUsersAndSummary();
+      void fetchAllDoctors();
+      void fetchAllPatients();
+      void fetchAllReceptionists();
+      void fetchDoctorProfiles();
+      void fetchPatientProfiles();
+      setLastSyncedTime(new Date().toLocaleTimeString());
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [
     checkBackendHealth,
     fetchUsersAndSummary,
@@ -369,6 +380,22 @@ export const AdminDashboard: React.FC = () => {
   const handleLogout = () => {
     logout();
     navigate("/login");
+  };
+
+  const handleDownloadInvoice = async (inv: InvoiceRecord) => {
+    try {
+      await crmService.downloadInvoicePDF(inv.invoice_no);
+    } catch (error) {
+      showToast(`Failed to download invoice PDF: ${getApiErrorMessage(error)}`, "error");
+    }
+  };
+
+  const handlePrintInvoice = async (inv: InvoiceRecord) => {
+    try {
+      await crmService.printInvoicePDF(inv.invoice_no);
+    } catch (error) {
+      showToast(`Failed to print invoice PDF: ${getApiErrorMessage(error)}`, "error");
+    }
   };
 
   // Open Quick Change Username Modal
@@ -477,27 +504,35 @@ export const AdminDashboard: React.FC = () => {
 
   // Role Change Handler (POST /api/v1/user/update)
   const handleRoleChange = async (targetUser: AdminUser, newRole: string) => {
+    const normalizedNewRole =
+      newRole === "receptionist" || newRole === "reception" ? "recipient" : newRole;
     setUpdatingUserId(targetUser.id);
     const updatedStatus = targetUser.status || "activate";
     const updatedAction = targetUser.action || updatedStatus;
 
     setUsersList((prev) =>
-      prev.map((u) => (u.id === targetUser.id ? { ...u, role: newRole } : u))
+      prev.map((u) => (u.id === targetUser.id ? { ...u, role: normalizedNewRole } : u))
     );
 
     try {
       const res = await adminService.updateUser({
+        id: Number(targetUser.id) || undefined,
         username: targetUser.username,
         name: targetUser.name,
         email: targetUser.email,
-        role: newRole,
+        role: normalizedNewRole,
         status: updatedStatus,
         action: updatedAction,
       });
 
-      const msg = res.message || `User "${targetUser.name}" role updated to ${newRole.toUpperCase()}! 🎉`;
+      const msg = res.message || `User "${targetUser.name}" role updated to ${normalizedNewRole.toUpperCase()}! 🎉`;
       showToast(msg, "success");
-      fetchUsersAndSummary();
+      await Promise.allSettled([
+        fetchUsersAndSummary(),
+        fetchAllDoctors(),
+        fetchAllPatients(),
+        fetchAllReceptionists(),
+      ]);
     } catch (error) {
       const errMsg = getApiErrorMessage(error);
       showToast(`Failed to update role: ${errMsg}`, "error");
@@ -527,6 +562,7 @@ export const AdminDashboard: React.FC = () => {
 
     try {
       const res = await adminService.updateUser({
+        id: Number(targetUser.id) || undefined,
         username: targetUser.username,
         name: targetUser.name,
         email: targetUser.email,
@@ -547,6 +583,34 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
+  // Delete User Handler (DELETE /api/v1/users/:id)
+  const handleConfirmDeleteUser = async () => {
+    if (!deletingUser) return;
+    setIsDeletingUser(true);
+    try {
+      const res = await adminService.deleteUser(deletingUser.id, deletingUser.username);
+      setUsersList((prev) => prev.filter((u) => u.id !== deletingUser.id));
+      showToast(
+        res.message || `User "${deletingUser.name}" (@${deletingUser.username}) deleted successfully!`,
+        "success"
+      );
+      setDeletingUser(null);
+      await Promise.allSettled([
+        fetchUsersAndSummary(),
+        fetchAllDoctors(),
+        fetchAllPatients(),
+        fetchAllReceptionists(),
+        fetchDoctorProfiles(),
+        fetchPatientProfiles(),
+      ]);
+    } catch (error) {
+      const errMsg = getApiErrorMessage(error);
+      showToast(`Failed to delete user: ${errMsg}`, "error");
+    } finally {
+      setIsDeletingUser(false);
+    }
+  };
+
   // Mode 1: Register New User Handler (POST /api/v1/users/signup)
   const handleCreateUser = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -556,7 +620,7 @@ export const AdminDashboard: React.FC = () => {
     setUserCreatedMsg("");
 
     try {
-      const res = await authService.signup({
+      const res = await adminService.createUserByAdmin({
         name: newUserName.trim(),
         email: newUserEmail.trim(),
         password: newUserPassword || "Password123",
@@ -642,30 +706,48 @@ export const AdminDashboard: React.FC = () => {
     }
   };
 
-  // Mode 3 in addUser: Update Password & Role Details (POST /api/v1/user/update)
+  // Mode 3 in addUser: Update Password & Role Details (POST /api/v1/user/update & /api/v1/users/changepassword)
   const handleUpdateUserPasswordAndRole = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editPassTargetUsername) return;
+    if (!editPassTargetUsername.trim()) return;
+
+    const trimmedNewPass = editNewPasswordVal.trim();
+    if (trimmedNewPass && trimmedNewPass.length < 6) {
+      showToast("New password must be at least 6 characters", "error");
+      return;
+    }
 
     setIsSubmittingPassEdit(true);
     try {
+      const targetKey = editPassTargetUsername.trim().toLowerCase();
       const existingUser = usersList.find(
-        (u) => u.username === editPassTargetUsername || u.email === editPassTargetUsername
+        (u) =>
+          u.username.toLowerCase() === targetKey ||
+          u.email.toLowerCase() === targetKey
       );
 
       await adminService.updateUser({
-        username: editPassTargetUsername,
-        name: existingUser?.name || editPassTargetUsername,
-        email: existingUser?.email || `${editPassTargetUsername}@hospital.com`,
+        id: Number(existingUser?.id) || undefined,
+        username: existingUser?.username || editPassTargetUsername.trim(),
+        name: existingUser?.name || editPassTargetUsername.trim(),
+        email: existingUser?.email || `${editPassTargetUsername.trim()}@hospital.com`,
         role: String(editPassRole),
         status: editPassStatus,
         action: editPassStatus,
+        password: trimmedNewPass || undefined,
       });
 
-      const successMsg = `Password & Role updated for user "${editPassTargetUsername}" successfully! 🔐`;
+      const successMsg = trimmedNewPass
+        ? `Password & Role updated for "${existingUser?.username || editPassTargetUsername}" successfully! 🔐`
+        : `Role & Status updated for "${existingUser?.username || editPassTargetUsername}" successfully! 🔐`;
       showToast(successMsg, "success");
 
-      await fetchUsersAndSummary();
+      await Promise.allSettled([
+        fetchUsersAndSummary(),
+        fetchAllDoctors(),
+        fetchAllPatients(),
+        fetchAllReceptionists(),
+      ]);
 
       setEditPassTargetUsername("");
       setEditNewPasswordVal("");
@@ -687,7 +769,7 @@ export const AdminDashboard: React.FC = () => {
 
     setIsSubmittingDoc(true);
     try {
-      const signupRes = await authService.signup({
+      const signupRes = await adminService.createUserByAdmin({
         name: docName.trim(),
         email: docEmail.trim(),
         password: docPassword || "Password123",
@@ -741,7 +823,7 @@ export const AdminDashboard: React.FC = () => {
 
     setIsSubmittingPat(true);
     try {
-      const signupRes = await authService.signup({
+      const signupRes = await adminService.createUserByAdmin({
         name: patName.trim(),
         email: patEmail.trim(),
         password: patPassword || "Password123",
@@ -943,6 +1025,17 @@ export const AdminDashboard: React.FC = () => {
     ).values()
   );
 
+  const matchedLoggedInUser = usersList.find(
+    (u) =>
+      effectiveUsername &&
+      u.username?.toLowerCase() === effectiveUsername.toLowerCase()
+  );
+  const effectiveDisplayName =
+    (user?.name && user.name.trim()) ||
+    matchedLoggedInUser?.name?.trim() ||
+    getEffectiveDisplayName(user) ||
+    "Admin";
+
   return (
     <div className="dashboard-layout admin-theme">
       {/* Top Navigation Bar */}
@@ -996,11 +1089,11 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="logged-in-profile-badge">
             <div className="profile-badge-avatar admin">
-              {effectiveUsername ? effectiveUsername.charAt(0).toUpperCase() : "A"}
+              {effectiveDisplayName ? effectiveDisplayName.charAt(0).toUpperCase() : "A"}
             </div>
             <div className="profile-badge-text">
               <span className="profile-badge-label">Logged In</span>
-              <span className="profile-badge-username">@{effectiveUsername || "admin"}</span>
+              <span className="profile-badge-username">{effectiveDisplayName}</span>
             </div>
             <span className="profile-badge-role admin">Admin</span>
           </div>
@@ -1171,11 +1264,11 @@ export const AdminDashboard: React.FC = () => {
 
           <div className="sidebar-user-footer">
             <div className="sidebar-user-avatar admin">
-              {effectiveUsername ? effectiveUsername.charAt(0).toUpperCase() : "A"}
+              {effectiveDisplayName ? effectiveDisplayName.charAt(0).toUpperCase() : "A"}
             </div>
             <div className="sidebar-user-info">
               <span className="sidebar-user-label">Active Admin</span>
-              <span className="sidebar-user-username">@{effectiveUsername || "admin"}</span>
+              <span className="sidebar-user-username">{effectiveDisplayName}</span>
             </div>
           </div>
         </aside>
@@ -1381,20 +1474,36 @@ export const AdminDashboard: React.FC = () => {
                               <td>{u.email}</td>
 
                               <td>
-                                <select
-                                  value={u.role.toLowerCase()}
-                                  disabled={isUpdating}
-                                  onChange={(e) =>
-                                    handleRoleChange(u, e.target.value)
-                                  }
-                                  className={`role-dropdown-select role-${u.role.toLowerCase()}`}
-                                >
-                                  <option value="doctor">DOCTOR</option>
-                                  <option value="patient">PATIENT</option>
-                                  <option value="receptionist">RECEPTIONIST</option>
-                                  <option value="admin">ADMIN</option>
-                                  <option value="recipient">RECIPIENT</option>
-                                </select>
+                                {(() => {
+                                  const rawRole = u.role.toLowerCase().trim();
+                                  const canonicalRole =
+                                    rawRole === "receptionist" || rawRole === "reception"
+                                      ? "recipient"
+                                      : rawRole;
+                                  const isSelf =
+                                    Boolean(effectiveUsername) &&
+                                    u.username?.toLowerCase() === effectiveUsername.toLowerCase();
+                                  return (
+                                    <select
+                                      value={canonicalRole}
+                                      disabled={isUpdating || isSelf}
+                                      title={
+                                        isSelf
+                                          ? "You cannot demote your own logged-in Admin account"
+                                          : "Assign Portal Role (Admin Control)"
+                                      }
+                                      onChange={(e) =>
+                                        handleRoleChange(u, e.target.value)
+                                      }
+                                      className={`role-dropdown-select role-${canonicalRole}`}
+                                    >
+                                      <option value="patient">PATIENT (Default)</option>
+                                      <option value="doctor">DOCTOR Portal</option>
+                                      <option value="recipient">RECEPTIONIST Portal</option>
+                                      <option value="admin">ADMIN Control</option>
+                                    </select>
+                                  );
+                                })()}
                               </td>
 
                               <td>
@@ -1417,7 +1526,11 @@ export const AdminDashboard: React.FC = () => {
                                     className={`action-btn ${
                                       isActive ? "btn-disable" : "btn-activate"
                                     }`}
-                                    disabled={isUpdating}
+                                    disabled={
+                                      isUpdating ||
+                                      (Boolean(effectiveUsername) &&
+                                        u.username?.toLowerCase() === effectiveUsername.toLowerCase())
+                                    }
                                     onClick={() => handleToggleAction(u)}
                                   >
                                     {isUpdating
@@ -1428,11 +1541,21 @@ export const AdminDashboard: React.FC = () => {
                                   </button>
 
                                   <button
-                                    className="btn-change-username"
-                                    onClick={() => handleOpenChangeUsernameModal(u.username, u.name)}
-                                    title="Change Username"
+                                    className="btn-delete-user"
+                                    disabled={
+                                      isUpdating ||
+                                      (Boolean(effectiveUsername) &&
+                                        u.username?.toLowerCase() === effectiveUsername.toLowerCase())
+                                    }
+                                    onClick={() => setDeletingUser(u)}
+                                    title={
+                                      effectiveUsername &&
+                                      u.username?.toLowerCase() === effectiveUsername.toLowerCase()
+                                        ? "You cannot delete your own logged-in account"
+                                        : "Delete User"
+                                    }
                                   >
-                                    ✏️ Username
+                                    Delete
                                   </button>
                                 </div>
                               </td>
@@ -2440,17 +2563,41 @@ export const AdminDashboard: React.FC = () => {
               {userFormMode === "editPassword" && (
                 <form onSubmit={handleUpdateUserPasswordAndRole} className="prescription-form">
                   <div className="form-group">
-                    <label>Target Username / Email</label>
-                    <input
-                      type="text"
-                      placeholder="Enter username (e.g. rohit_sharma)"
+                    <label>Select User or Enter Username / Email</label>
+                    <select
                       value={editPassTargetUsername}
                       onChange={(e) => {
                         const val = e.target.value;
                         setEditPassTargetUsername(val);
-                        const found = usersList.find(u => u.username === val || u.email === val);
+                        const found = usersList.find((u) => u.username === val || u.email === val);
                         if (found) {
-                          setEditPassRole(found.role as UserRole);
+                          const rawR = found.role.toLowerCase().trim();
+                          setEditPassRole(rawR === "receptionist" || rawR === "reception" ? "recipient" : (rawR as UserRole));
+                          const isActive = found.status?.toLowerCase() === "activate" || found.status?.toLowerCase() === "active";
+                          setEditPassStatus(isActive ? "activate" : "disable");
+                        }
+                      }}
+                      style={{ marginBottom: "10px" }}
+                      disabled={isSubmittingPassEdit}
+                    >
+                      <option value="">-- Choose from registered users --</option>
+                      {allKnownUsers.map((u) => (
+                        <option key={String(u.id) + u.username} value={u.username}>
+                          {u.name} (@{u.username}) [{String(u.role).toUpperCase()}]
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Enter username or email (e.g. rohit_sharma)"
+                      value={editPassTargetUsername}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setEditPassTargetUsername(val);
+                        const found = usersList.find((u) => u.username === val || u.email === val);
+                        if (found) {
+                          const rawR = found.role.toLowerCase().trim();
+                          setEditPassRole(rawR === "receptionist" || rawR === "reception" ? "recipient" : (rawR as UserRole));
                           const isActive = found.status?.toLowerCase() === "activate" || found.status?.toLowerCase() === "active";
                           setEditPassStatus(isActive ? "activate" : "disable");
                         }
@@ -2464,13 +2611,13 @@ export const AdminDashboard: React.FC = () => {
                     <div className="form-group">
                       <label>New Role</label>
                       <select
-                        value={editPassRole}
+                        value={editPassRole === "receptionist" ? "recipient" : editPassRole}
                         onChange={(e) => setEditPassRole(e.target.value)}
                         disabled={isSubmittingPassEdit}
                       >
+                        <option value="patient">Patient (Default)</option>
                         <option value="doctor">Doctor</option>
-                        <option value="patient">Patient</option>
-                        <option value="receptionist">Receptionist</option>
+                        <option value="recipient">Receptionist</option>
                         <option value="admin">Admin</option>
                       </select>
                     </div>
@@ -2489,12 +2636,13 @@ export const AdminDashboard: React.FC = () => {
                   </div>
 
                   <div className="form-group">
-                    <label>Set New Password (Optional)</label>
+                    <label>Set New Password (Optional — min 6 chars)</label>
                     <input
                       type="password"
-                      placeholder="Enter new secure password"
+                      placeholder="Enter new secure password (leave blank to keep current)"
                       value={editNewPasswordVal}
                       onChange={(e) => setEditNewPasswordVal(e.target.value)}
+                      minLength={6}
                       disabled={isSubmittingPassEdit}
                     />
                   </div>
@@ -2504,7 +2652,7 @@ export const AdminDashboard: React.FC = () => {
                     className="submit-presc-btn"
                     disabled={isSubmittingPassEdit}
                   >
-                    {isSubmittingPassEdit ? "Updating Role & Access..." : "Update Role & Access 🔐"}
+                    {isSubmittingPassEdit ? "Updating Role & Password..." : "Update Role & Password 🔐"}
                   </button>
                 </form>
               )}
@@ -2662,12 +2810,13 @@ export const AdminDashboard: React.FC = () => {
                       <th>Method</th>
                       <th>Status</th>
                       <th>Amount</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {allInvoices.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="empty-state">No invoices found for this period.</td>
+                        <td colSpan={8} className="empty-state">No invoices found for this period.</td>
                       </tr>
                     ) : (
                       allInvoices.map((inv) => (
@@ -2683,6 +2832,26 @@ export const AdminDashboard: React.FC = () => {
                             </span>
                           </td>
                           <td><strong>₹{inv.total_amount}</strong></td>
+                          <td>
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="action-btn start"
+                                onClick={() => handleDownloadInvoice(inv)}
+                                title={`Download Invoice ${inv.invoice_no}`}
+                              >
+                                ⬇ PDF
+                              </button>
+                              <button
+                                type="button"
+                                className="action-btn complete"
+                                onClick={() => handlePrintInvoice(inv)}
+                                title={`Print A4 Invoice ${inv.invoice_no}`}
+                              >
+                                🖨️ Print A4
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -2926,17 +3095,39 @@ export const AdminDashboard: React.FC = () => {
                         <td>{m.expiry_date}</td>
                         <td>{m.supplier}</td>
                         <td>
-                          <button
-                            type="button"
-                            className="action-btn start"
-                            onClick={async () => {
-                              if (!m.ID) return;
-                              const updated = await crmService.updateMedicineStock(m.ID, m.stock_qty + 25);
-                              setMedicinesList((prev) => prev.map((x) => (x.ID === m.ID ? updated : x)));
-                            }}
-                          >
-                            +25 Restock
-                          </button>
+                          <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                            <button
+                              type="button"
+                              className="edit-btn"
+                              onClick={() => {
+                                setEditingMedicine(m);
+                                setEditMedName(m.name);
+                                setEditMedCat(m.category);
+                                setEditMedQty(String(m.stock_qty));
+                                setEditMedPrice(String(m.unit_price));
+                                setEditMedExpiry(m.expiry_date);
+                                setEditMedSupplier(m.supplier);
+                              }}
+                            >
+                              ✏️ Edit
+                            </button>
+                            <button
+                              type="button"
+                              className="action-btn start"
+                              onClick={async () => {
+                                if (!m.ID) return;
+                                try {
+                                  const updated = await crmService.updateMedicineStock(m.ID, m.stock_qty + 25);
+                                  setMedicinesList((prev) => prev.map((x) => (x.ID === m.ID ? updated : x)));
+                                  showToast(`${m.name} restocked (+25 units).`, "success");
+                                } catch (err) {
+                                  showToast(getApiErrorMessage(err), "error");
+                                }
+                              }}
+                            >
+                              +25 Restock
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -3298,6 +3489,152 @@ export const AdminDashboard: React.FC = () => {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* EDIT MEDICINE MODAL */}
+      {editingMedicine && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !isSavingMedEdit && setEditingMedicine(null)}
+        >
+          <div className="modal-container" onClick={(e) => e.stopPropagation()}>
+            <div className="modal-header">
+              <h3>✏️ Edit Medicine ({editingMedicine.name})</h3>
+              <button
+                className="close-modal-btn"
+                onClick={() => setEditingMedicine(null)}
+                disabled={isSavingMedEdit}
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              className="prescription-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!editingMedicine.ID || !editMedName.trim()) return;
+                setIsSavingMedEdit(true);
+                try {
+                  const updated = await crmService.updateMedicine(editingMedicine.ID, {
+                    name: editMedName.trim(),
+                    category: editMedCat.trim(),
+                    stock_qty: Math.max(0, parseInt(editMedQty, 10) || 0),
+                    unit_price: Math.max(0, parseFloat(editMedPrice) || 0),
+                    expiry_date: editMedExpiry,
+                    supplier: editMedSupplier.trim(),
+                  });
+                  setMedicinesList((prev) =>
+                    prev.map((x) => (x.ID === editingMedicine.ID ? updated : x))
+                  );
+                  showToast(`${updated.name} updated successfully!`, "success");
+                  setEditingMedicine(null);
+                } catch (err) {
+                  showToast(getApiErrorMessage(err), "error");
+                } finally {
+                  setIsSavingMedEdit(false);
+                }
+              }}
+            >
+              <div className="form-group">
+                <label>Medicine Name</label>
+                <input type="text" value={editMedName} onChange={(e) => setEditMedName(e.target.value)} required />
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Category</label>
+                  <input type="text" value={editMedCat} onChange={(e) => setEditMedCat(e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label>Stock Qty</label>
+                  <input type="number" min="0" value={editMedQty} onChange={(e) => setEditMedQty(e.target.value)} required />
+                </div>
+                <div className="form-group">
+                  <label>Unit Price (₹)</label>
+                  <input type="number" min="0" step="0.5" value={editMedPrice} onChange={(e) => setEditMedPrice(e.target.value)} required />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Expiry Date</label>
+                  <input type="date" value={editMedExpiry} onChange={(e) => setEditMedExpiry(e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label>Supplier</label>
+                  <input type="text" value={editMedSupplier} onChange={(e) => setEditMedSupplier(e.target.value)} />
+                </div>
+              </div>
+              <div className="modal-actions">
+                <button type="button" className="btn-cancel" onClick={() => setEditingMedicine(null)} disabled={isSavingMedEdit}>
+                  Cancel
+                </button>
+                <button type="submit" className="submit-presc-btn" disabled={isSavingMedEdit}>
+                  {isSavingMedEdit ? "Saving..." : "Save Medicine 💾"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* DELETE USER CONFIRMATION MODAL */}
+      {deletingUser && (
+        <div
+          className="modal-backdrop"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-user-modal-title"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !isDeletingUser) {
+              setDeletingUser(null);
+            }
+          }}
+          onClick={() => !isDeletingUser && setDeletingUser(null)}
+        >
+          <div
+            className="modal-container"
+            onClick={(e) => e.stopPropagation()}
+            style={{ maxWidth: "440px" }}
+          >
+            <div className="modal-header">
+              <h3 id="delete-user-modal-title">Delete User Account</h3>
+              <button
+                className="close-modal-btn"
+                onClick={() => setDeletingUser(null)}
+                disabled={isDeletingUser}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ fontSize: "14px", color: "#475569", marginTop: 0, lineHeight: 1.6 }}>
+              Are you sure you want to permanently delete{" "}
+              <strong>{deletingUser.name}</strong> (<code>@{deletingUser.username}</code>,{" "}
+              <strong>{deletingUser.role?.toUpperCase()}</strong>)? This action cannot be undone.
+            </p>
+
+            <div className="modal-actions">
+              <button
+                type="button"
+                className="btn-cancel"
+                onClick={() => setDeletingUser(null)}
+                disabled={isDeletingUser}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="btn-delete-user"
+                style={{ background: "#dc2626", color: "#ffffff", borderColor: "#dc2626", padding: "10px 18px", fontSize: "14px" }}
+                onClick={handleConfirmDeleteUser}
+                disabled={isDeletingUser}
+              >
+                {isDeletingUser ? "Deleting..." : "Yes, Delete User"}
+              </button>
+            </div>
           </div>
         </div>
       )}

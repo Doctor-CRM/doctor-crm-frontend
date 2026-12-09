@@ -4,6 +4,7 @@ import type {
   LoginResponse,
   SignupPayload,
   SignupResponse,
+  User,
   UserRole,
 } from "../types/auth";
 
@@ -16,6 +17,12 @@ export interface ForgotPasswordPayload {
 export interface ForgotPasswordResponse {
   message: string;
   success?: boolean;
+}
+
+export interface CurrentUserResponse {
+  status?: string;
+  token?: string;
+  data?: User;
 }
 
 export const authService = {
@@ -31,12 +38,20 @@ export const authService = {
   },
 
   /**
-   * Register new user (doctor, patient, admin, receptionist)
+   * Fetch live session user & authoritative role from DB
+   */
+  getMe: async (): Promise<CurrentUserResponse> => {
+    const response = await api.get<CurrentUserResponse>("/api/v1/users/me");
+    return response.data;
+  },
+
+  /**
+   * Register new patient account (public signup always defaults to patient)
    */
   signup: async (payload: SignupPayload): Promise<SignupResponse> => {
     const response = await api.post<SignupResponse>(
       "/api/v1/users/signup",
-      payload
+      { ...payload, role: "patient" }
     );
     return response.data;
   },

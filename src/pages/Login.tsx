@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import "./Login.css";
-import { useLoginMutation } from "../hooks/useAuthQueries";
+import { useLoginMutation, useSignupMutation } from "../hooks/useAuthQueries";
 import { getApiErrorMessage } from "../service/api";
 import { authService } from "../service/authService";
 import { useAuthStore } from "../store/useAuthStore";
@@ -22,10 +22,10 @@ interface ForgotFormErrors {
 }
 
 const PORTAL_HIGHLIGHTS = [
-  { role: "Doctor", label: "Clinical & Schedule", badgeClass: "doctor" },
-  { role: "Patient", label: "Appointments & Care", badgeClass: "patient" },
-  { role: "Reception", label: "Front Desk & Triage", badgeClass: "reception" },
-  { role: "Admin", label: "Hospital Operations", badgeClass: "admin" },
+  { role: "Patient", label: "Default Signup Portal", badgeClass: "patient" },
+  { role: "Doctor", label: "Admin-Assigned Only", badgeClass: "doctor" },
+  { role: "Reception", label: "Admin-Assigned Only", badgeClass: "reception" },
+  { role: "Admin", label: "Full Role & System Control", badgeClass: "admin" },
 ] as const;
 
 function EyeIcon({ visible }: { visible: boolean }) {
@@ -52,6 +52,16 @@ function Login() {
 
   // Mode: "login" or "forgot"
   const [viewMode, setViewMode] = useState<"login" | "forgot">("login");
+  // Primary 2-option auth selector: Staff Login vs Register as Patient
+  const [authOption, setAuthOption] = useState<"staff" | "registerPatient">("staff");
+
+  // Patient Quick Registration States
+  const [regName, setRegName] = useState("");
+  const [regEmail, setRegEmail] = useState("");
+  const [regPassword, setRegPassword] = useState("");
+  const [regShowPassword, setRegShowPassword] = useState(false);
+  const [regErrors, setRegErrors] = useState<{ name?: string; email?: string; password?: string }>({});
+  const [regGeneratedUsername, setRegGeneratedUsername] = useState("");
 
   // Login Form States
   const [username, setUsername] = useState("");
@@ -75,6 +85,7 @@ function Login() {
   const forgotEmailRef = useRef<HTMLInputElement>(null);
 
   const loginMutation = useLoginMutation();
+  const signupMutation = useSignupMutation();
 
   useEffect(() => {
     if (isAuthenticated && user?.role) {
@@ -179,8 +190,45 @@ function Login() {
     }
   };
 
+  const handlePatientRegister = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const errors: { name?: string; email?: string; password?: string } = {};
+    if (!regName.trim()) {
+      errors.name = "Full name is required";
+    }
+    if (!regEmail.trim()) {
+      errors.email = "Email address is required";
+    } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(regEmail.trim())) {
+      errors.email = "Please enter a valid email address";
+    }
+    if (!regPassword) {
+      errors.password = "Password is required";
+    } else if (regPassword.length < 6) {
+      errors.password = "Password must be at least 6 characters";
+    }
+    setRegErrors(errors);
+    if (Object.keys(errors).length > 0) return;
+
+    try {
+      const res = await signupMutation.mutateAsync({
+        name: regName.trim(),
+        email: regEmail.trim(),
+        password: regPassword,
+        role: "patient",
+      });
+      if (res.username) {
+        setRegGeneratedUsername(res.username);
+      }
+    } catch {
+      // Error displayed via signupMutation.error
+    }
+  };
+
   const errorMessage = loginMutation.error
     ? getApiErrorMessage(loginMutation.error)
+    : null;
+  const regErrorMessage = signupMutation.error
+    ? getApiErrorMessage(signupMutation.error)
     : null;
 
   return (
@@ -255,18 +303,44 @@ function Login() {
 
           {viewMode === "login" ? (
             <>
-              <div className="login-heading">
-                <span className="portal-pill">Staff &amp; Patient Portal</span>
-                <h2 id="login-form-title">Welcome back</h2>
-                <p>Sign in with your Hospital CRM credentials to continue</p>
+              <div className="auth-mode-tabs" role="tablist" aria-label="Sign In or Patient Registration">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authOption === "staff"}
+                  className={`auth-mode-tab ${authOption === "staff" ? "active" : ""}`}
+                  onClick={() => setAuthOption("staff")}
+                >
+                  Sign In
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={authOption === "registerPatient"}
+                  className={`auth-mode-tab ${authOption === "registerPatient" ? "active" : ""}`}
+                  onClick={() => {
+                    setAuthOption("registerPatient");
+                    setRegGeneratedUsername("");
+                  }}
+                >
+                  Register (Patient)
+                </button>
               </div>
 
-              {errorMessage && (
-                <div className="alert-banner error" role="alert" aria-live="polite">
-                  <span className="alert-icon" aria-hidden="true">⚠️</span>
-                  <div>{errorMessage}</div>
-                </div>
-              )}
+              {authOption === "staff" ? (
+                <>
+                  <div className="login-heading">
+                    <span className="portal-pill">Role-Verified Portal Sign In</span>
+                    <h2 id="login-form-title">Welcome back</h2>
+                    <p>Sign in with your username and password. Doctor, Receptionist &amp; Admin portals open only when assigned by Admin.</p>
+                  </div>
+
+                  {errorMessage && (
+                    <div className="alert-banner error" role="alert" aria-live="polite">
+                      <span className="alert-icon" aria-hidden="true">⚠️</span>
+                      <div>{errorMessage}</div>
+                    </div>
+                  )}
 
               <form onSubmit={handleLogin} aria-labelledby="login-form-title" noValidate>
                 <div className="form-group">
@@ -380,9 +454,154 @@ function Login() {
               <div className="card-divider" aria-hidden="true" />
 
               <p className="signup-text">
-                New to Hospital CRM?{" "}
-                <Link to="/signup">Create an account</Link>
+                New patient?{" "}
+                <button
+                  type="button"
+                  className="forgot-password-link"
+                  onClick={() => {
+                    setAuthOption("registerPatient");
+                    setRegGeneratedUsername("");
+                  }}
+                >
+                  Register as Patient
+                </button>
               </p>
+                </>
+              ) : regGeneratedUsername ? (
+                <div className="recovery-success-box" role="status" aria-live="polite">
+                  <div className="recovery-success-icon" aria-hidden="true">✓</div>
+                  <h3>Patient Account Created!</h3>
+                  <p>
+                    Your login username is <strong>{regGeneratedUsername}</strong> (default role: <strong>Patient</strong>). Doctor or Receptionist access can only be enabled by Hospital Admin.
+                  </p>
+                  <button
+                    type="button"
+                    className="login-button"
+                    onClick={() => {
+                      setUsername(regGeneratedUsername);
+                      setPassword("");
+                      setAuthOption("staff");
+                      setRegGeneratedUsername("");
+                    }}
+                  >
+                    Proceed to Sign In
+                  </button>
+                </div>
+              ) : (
+                <>
+                  <div className="login-heading">
+                    <span className="portal-pill">Patient Self-Registration</span>
+                    <h2 id="patient-reg-title">Register as Patient</h2>
+                    <p>New accounts start as Patient by default. An Admin must assign Doctor, Receptionist, or Admin access.</p>
+                  </div>
+
+                  {regErrorMessage && (
+                    <div className="alert-banner error" role="alert" aria-live="polite">
+                      <span className="alert-icon" aria-hidden="true">⚠️</span>
+                      <div>{regErrorMessage}</div>
+                    </div>
+                  )}
+
+                  <form onSubmit={handlePatientRegister} aria-labelledby="patient-reg-title" noValidate>
+                    <div className="form-group">
+                      <label htmlFor="reg-name">
+                        Full Name <span className="required-mark" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="reg-name"
+                        type="text"
+                        placeholder="Enter your full name"
+                        value={regName}
+                        onChange={(e) => {
+                          setRegName(e.target.value);
+                          if (regErrors.name) setRegErrors((p) => ({ ...p, name: undefined }));
+                        }}
+                        className={regErrors.name ? "input-error" : ""}
+                        disabled={signupMutation.isPending}
+                        required
+                      />
+                      {regErrors.name && (
+                        <span className="field-error" role="alert">{regErrors.name}</span>
+                      )}
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="reg-email">
+                        Email Address <span className="required-mark" aria-hidden="true">*</span>
+                      </label>
+                      <input
+                        id="reg-email"
+                        type="email"
+                        placeholder="name@example.com"
+                        value={regEmail}
+                        onChange={(e) => {
+                          setRegEmail(e.target.value);
+                          if (regErrors.email) setRegErrors((p) => ({ ...p, email: undefined }));
+                        }}
+                        className={regErrors.email ? "input-error" : ""}
+                        disabled={signupMutation.isPending}
+                        required
+                      />
+                      {regErrors.email && (
+                        <span className="field-error" role="alert">{regErrors.email}</span>
+                      )}
+                    </div>
+
+                    <div className="form-group">
+                      <label htmlFor="reg-password">
+                        Password <span className="required-mark" aria-hidden="true">*</span>
+                      </label>
+                      <div className="password-input-wrapper">
+                        <input
+                          id="reg-password"
+                          type={regShowPassword ? "text" : "password"}
+                          placeholder="Create a password (min. 6 characters)"
+                          value={regPassword}
+                          onChange={(e) => {
+                            setRegPassword(e.target.value);
+                            if (regErrors.password) setRegErrors((p) => ({ ...p, password: undefined }));
+                          }}
+                          className={regErrors.password ? "input-error" : ""}
+                          disabled={signupMutation.isPending}
+                          required
+                        />
+                        <button
+                          type="button"
+                          className="toggle-password-btn"
+                          onClick={() => setRegShowPassword((p) => !p)}
+                        >
+                          <EyeIcon visible={regShowPassword} />
+                          <span>{regShowPassword ? "Hide" : "Show"}</span>
+                        </button>
+                      </div>
+                      {regErrors.password && (
+                        <span className="field-error" role="alert">{regErrors.password}</span>
+                      )}
+                    </div>
+
+                    <button
+                      type="submit"
+                      className="login-button"
+                      disabled={signupMutation.isPending}
+                    >
+                      {signupMutation.isPending ? "Creating Patient Account..." : "Register as Patient"}
+                    </button>
+                  </form>
+
+                  <div className="card-divider" aria-hidden="true" />
+
+                  <p className="signup-text">
+                    Already have an account?{" "}
+                    <button
+                      type="button"
+                      className="forgot-password-link"
+                      onClick={() => setAuthOption("staff")}
+                    >
+                      Sign In
+                    </button>
+                  </p>
+                </>
+              )}
             </>
           ) : (
             /* Forgot Username / Password Mode */

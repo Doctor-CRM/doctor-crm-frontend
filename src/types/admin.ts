@@ -30,12 +30,21 @@ export interface GetUserDataResponse {
 }
 
 export interface UpdateUserPayload {
+  id?: number | string;
   username: string;
   name: string;
   email: string;
   role: string;
   status: string;
   action: string;
+  password?: string;
+}
+
+export interface ChangePasswordPayload {
+  user_id?: number | string;
+  username?: string;
+  email?: string;
+  new_password: string;
 }
 
 export interface UpdateUserResponse {

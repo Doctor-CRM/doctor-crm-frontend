@@ -82,13 +82,16 @@ export const PatientDashboard: React.FC = () => {
   const [fbComment, setFbComment] = useState("");
   const [fbSuccessMsg, setFbSuccessMsg] = useState("");
 
-  // UPI Advance Payment Modal State
+  // OPD Fee Payment Modal State (UPI Online or Cash at Reception)
   const [paymentModalOpen, setPaymentModalOpen] = useState<boolean>(false);
-  const [paymentStep, setPaymentStep] = useState<"qr" | "success">("qr");
+  const [paymentStep, setPaymentStep] = useState<"qr" | "success" | "cashPending">("qr");
+  const [paymentMode, setPaymentMode] = useState<"UPI" | "Cash">("UPI");
   const [payingAppointment, setPayingAppointment] = useState<Appointment | null>(null);
+  const [payingInvoice, setPayingInvoice] = useState<InvoiceRecord | null>(null);
   const [paidReceipt, setPaidReceipt] = useState<PaidReceipt | null>(null);
   const [isBooking, setIsBooking] = useState<boolean>(false);
   const [bookingError, setBookingError] = useState<string | null>(null);
+  const [pdfError, setPdfError] = useState<string | null>(null);
 
   // Booking Form State
   const [selectedDoctor, setSelectedDoctor] = useState("");
@@ -115,21 +118,24 @@ export const PatientDashboard: React.FC = () => {
     }
   }, []);
 
+  const userId = user?.id;
+  const userName = user?.name;
+
   const fetchPatientRecords = useCallback(async () => {
     try {
       const [apts, rxList, vitals, cases, invoices, profiles] = await Promise.all([
         crmService.getAppointments(effectiveUsername ? { patient_username: effectiveUsername } : undefined),
         crmService.getPrescriptions({
           patient_username: effectiveUsername || undefined,
-          patient_name: user?.name || undefined,
+          patient_name: userName || undefined,
         }),
-        crmService.getVitals(user?.id ? { user_id: user.id } : undefined),
-        crmService.getCases(user?.id ? { user_id: user.id } : undefined),
+        crmService.getVitals(userId ? { user_id: userId } : undefined),
+        crmService.getCases(userId ? { user_id: userId } : undefined),
         crmService.getInvoices({
           patient_username: effectiveUsername || undefined,
-          patient_name: user?.name || undefined,
+          patient_name: userName || undefined,
         }),
-        user?.id ? adminService.getPatientData(user.id).catch(() => []) : Promise.resolve([]),
+        userId ? adminService.getPatientData(userId).catch(() => []) : Promise.resolve([]),
       ]);
 
       setAppointments(
@@ -164,7 +170,7 @@ export const PatientDashboard: React.FC = () => {
     } catch (err) {
       console.warn("Failed to fetch patient appointments/prescriptions:", getApiErrorMessage(err));
     }
-  }, [effectiveUsername, user?.name, user?.id]);
+  }, [effectiveUsername, userName, userId]);
 
   const handleRefreshPatientCard = async () => {
     setIsRefreshingCard(true);
@@ -220,20 +226,12 @@ export const PatientDashboard: React.FC = () => {
     }
   };
 
-  const handlePayInvoice = async (invoiceNo: string) => {
-    try {
-      const updated = await crmService.markInvoicePaid(invoiceNo, "UPI");
-      setInvoicesList((prev) =>
-        prev.map((inv) => (inv.invoice_no === invoiceNo ? updated : inv))
-      );
-    } catch (err) {
-      console.warn("Failed to pay invoice:", getApiErrorMessage(err));
-    }
-  };
-
   useEffect(() => {
-    fetchDoctors();
-    fetchPatientRecords();
+    const timer = window.setTimeout(() => {
+      void fetchDoctors();
+      void fetchPatientRecords();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchDoctors, fetchPatientRecords]);
 
   const handleLogout = () => {
@@ -243,13 +241,19 @@ export const PatientDashboard: React.FC = () => {
 
   const patientDisplayName = patientProfile?.patient_name || user?.name || effectiveUsername || "Patient";
 
-  const activePayDoctorObj = payingAppointment
-    ? doctorsList.find((d) => d.doctor_name === payingAppointment.doctorName)
+  const activePayDoctorName =
+    payingAppointment?.doctorName || payingInvoice?.doctor_name || selectedDoctorObj?.doctor_name || "";
+  const activePayDoctorObj = activePayDoctorName
+    ? doctorsList.find((d) => d.doctor_name === activePayDoctorName)
     : selectedDoctorObj;
   const activePayFee =
-    activePayDoctorObj && activePayDoctorObj.consultation_fee > 0
+    payingInvoice && payingInvoice.total_amount > 0
+      ? payingInvoice.total_amount
+      : activePayDoctorObj && activePayDoctorObj.consultation_fee > 0
       ? activePayDoctorObj.consultation_fee
       : 500;
+
+  const pendingInvoices = invoicesList.filter((inv) => inv.payment_status === "Pending");
 
   const handleBookAppointment = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -300,53 +304,107 @@ export const PatientDashboard: React.FC = () => {
     }
   };
 
-  const openUpiPaymentForAppointment = (apt: Appointment) => {
+  const upsertInvoiceState = (savedInv: InvoiceRecord) => {
+    setInvoicesList((prev) => {
+      const exists = prev.some((inv) => inv.invoice_no === savedInv.invoice_no);
+      return exists
+        ? prev.map((inv) => (inv.invoice_no === savedInv.invoice_no ? savedInv : inv))
+        : [savedInv, ...prev];
+    });
+  };
+
+  const resolveTargetInvoice = (): InvoiceRecord | null =>
+    payingInvoice ||
+    (payingAppointment
+      ? invoicesList.find((inv) => inv.appointment_ref && inv.appointment_ref === payingAppointment.id) || null
+      : null);
+
+  const openPaymentModal = (apt: Appointment | null, inv: InvoiceRecord | null) => {
     setPayingAppointment(apt);
+    setPayingInvoice(inv);
     setBookingError(null);
+    setPaymentMode(inv?.payment_method === "Cash" ? "Cash" : "UPI");
     setPaymentStep("qr");
     setPaidReceipt(null);
     setPaymentModalOpen(true);
   };
 
+  const openPaymentForAppointment = (apt: Appointment, existingInv?: InvoiceRecord | null) => {
+    const linkedInv =
+      existingInv || invoicesList.find((inv) => inv.appointment_ref && inv.appointment_ref === apt.id) || null;
+    openPaymentModal(apt, linkedInv);
+  };
+
+  const openPaymentForInvoice = (inv: InvoiceRecord) => {
+    const linkedApt = inv.appointment_ref
+      ? appointments.find((a) => a.id === inv.appointment_ref) || null
+      : null;
+    openPaymentModal(linkedApt, inv);
+  };
+
   const handleConfirmUpiPayment = async () => {
-    if (!payingAppointment) return;
+    const targetInv = resolveTargetInvoice();
+    if (!targetInv && !payingAppointment) return;
+
     setIsBooking(true);
     setBookingError(null);
 
     try {
-      const [updatedApt, savedInv] = await Promise.all([
-        crmService.updateAppointmentStatus(payingAppointment.id, "Confirmed"),
-        crmService.createInvoice({
-          patient_username: effectiveUsername || "patient",
-          patient_name: patientDisplayName,
-          doctor_name: payingAppointment.doctorName,
-          description: payingAppointment.reason
-            ? `OPD Advance (${payingAppointment.date}) — ${payingAppointment.reason}`
-            : `OPD Advance Consultation (${payingAppointment.date})`,
-          consultation_fee: activePayFee,
-          lab_charges: 0,
-          payment_method: "UPI",
-          payment_status: "Paid",
-        }),
-      ]);
+      let savedInv: InvoiceRecord;
+      const aptRef = payingAppointment?.id || targetInv?.appointment_ref || "";
 
-      setAppointments((prev) =>
-        prev.map((a) =>
-          a.id === payingAppointment.id
-            ? { ...a, status: (updatedApt.status as Appointment["status"]) || "Confirmed" }
-            : a
-        )
-      );
-      setInvoicesList((prev) => [savedInv, ...prev]);
+      if (targetInv) {
+        savedInv = await crmService.markInvoicePaid(targetInv.invoice_no, "UPI");
+        upsertInvoiceState(savedInv);
+        if (aptRef) {
+          setAppointments((prev) =>
+            prev.map((a) =>
+              a.id === aptRef && (a.status === "Approved" || a.status === "Pending Approval")
+                ? { ...a, status: "Confirmed" }
+                : a
+            )
+          );
+        }
+      } else if (payingAppointment) {
+        const [updatedApt, createdInv] = await Promise.all([
+          crmService.updateAppointmentStatus(payingAppointment.id, "Confirmed"),
+          crmService.createInvoice({
+            appointment_ref: payingAppointment.id,
+            patient_username: effectiveUsername || "patient",
+            patient_name: patientDisplayName,
+            doctor_name: payingAppointment.doctorName,
+            description: payingAppointment.reason
+              ? `OPD Consultation (${payingAppointment.date}) — ${payingAppointment.reason}`
+              : `OPD Consultation (${payingAppointment.date})`,
+            consultation_fee: activePayFee,
+            lab_charges: 0,
+            payment_method: "UPI",
+            payment_status: "Paid",
+          }),
+        ]);
+        savedInv = createdInv;
+        setAppointments((prev) =>
+          prev.map((a) =>
+            a.id === payingAppointment.id
+              ? { ...a, status: (updatedApt.status as Appointment["status"]) || "Confirmed" }
+              : a
+          )
+        );
+        upsertInvoiceState(savedInv);
+      } else {
+        return;
+      }
+
+      setPayingInvoice(savedInv);
       setPaidReceipt({
         invoiceNo: savedInv.invoice_no,
-        bookingRef: payingAppointment.id,
+        bookingRef: aptRef || savedInv.invoice_no,
         patientName: patientDisplayName,
-        doctorName: payingAppointment.doctorName,
-        fee: activePayFee,
-        date: payingAppointment.date,
-        time: payingAppointment.time,
-        reason: payingAppointment.reason || "General OPD Consultation",
+        doctorName: payingAppointment?.doctorName || savedInv.doctor_name || "OPD Consultation",
+        fee: savedInv.total_amount || activePayFee,
+        date: payingAppointment?.date || savedInv.billing_date,
+        time: payingAppointment?.time || "Scheduled OPD",
+        reason: payingAppointment?.reason || savedInv.description || "General OPD Consultation",
       });
       setPaymentStep("success");
     } catch (err) {
@@ -356,49 +414,69 @@ export const PatientDashboard: React.FC = () => {
     }
   };
 
-  const handleDownloadBill = (receipt: PaidReceipt) => {
-    const html = `<!doctype html>
-<html>
-<head>
-  <meta charset="utf-8" />
-  <title>OPD Bill - ${receipt.invoiceNo}</title>
-  <style>
-    body { font-family: Arial, sans-serif; padding: 32px; color: #0f172a; max-width: 640px; margin: 0 auto; }
-    .header { display: flex; justify-content: space-between; border-bottom: 2px solid #2563eb; padding-bottom: 14px; margin-bottom: 20px; }
-    .badge { background: #dcfce7; color: #15803d; padding: 4px 12px; border-radius: 999px; font-weight: bold; font-size: 13px; }
-    table { width: 100%; border-collapse: collapse; margin-top: 16px; }
-    td, th { padding: 10px; border-bottom: 1px solid #e2e8f0; text-align: left; }
-    .total { font-size: 18px; font-weight: bold; color: #15803d; }
-  </style>
-</head>
-<body>
-  <div class="header">
-    <div>
-      <h2 style="margin:0;">Hospital CRM — OPD Payment Receipt</h2>
-      <p style="margin:4px 0 0;color:#64748b;">UPI ID: ${HOSPITAL_UPI_ID}</p>
-    </div>
-    <span class="badge">✓ PAID</span>
-  </div>
-  <table>
-    <tr><th>Invoice Number</th><td>${receipt.invoiceNo}</td></tr>
-    <tr><th>Booking Reference</th><td>${receipt.bookingRef}</td></tr>
-    <tr><th>Patient Name</th><td>${receipt.patientName}</td></tr>
-    <tr><th>Doctor Name</th><td>${receipt.doctorName}</td></tr>
-    <tr><th>Appointment Date & Time</th><td>${receipt.date} at ${receipt.time}</td></tr>
-    <tr><th>Concern / Reason</th><td>${receipt.reason}</td></tr>
-    <tr><th>Payment Method</th><td>UPI Advance (${HOSPITAL_UPI_ID})</td></tr>
-    <tr><th>Total Paid</th><td class="total">₹${receipt.fee}</td></tr>
-  </table>
-  <p style="margin-top:24px;font-size:12px;color:#64748b;">Generated by Hospital CRM. Present this receipt at Reception Desk 01.</p>
-</body>
-</html>`;
-    const blob = new Blob([html], { type: "text/html" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `OPD-Bill-${receipt.invoiceNo}.html`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const handleSelectCashPayment = async () => {
+    const targetInv = resolveTargetInvoice();
+    if (!targetInv && !payingAppointment) return;
+
+    setIsBooking(true);
+    setBookingError(null);
+
+    try {
+      let updatedInv: InvoiceRecord;
+      if (targetInv) {
+        updatedInv = await crmService.updateInvoicePaymentMethod(targetInv.invoice_no, "Cash");
+      } else if (payingAppointment) {
+        updatedInv = await crmService.createInvoice({
+          appointment_ref: payingAppointment.id,
+          patient_username: effectiveUsername || "patient",
+          patient_name: patientDisplayName,
+          doctor_name: payingAppointment.doctorName,
+          description: payingAppointment.reason
+            ? `OPD Consultation (${payingAppointment.date}) — ${payingAppointment.reason}`
+            : `OPD Consultation (${payingAppointment.date})`,
+          consultation_fee: activePayFee,
+          lab_charges: 0,
+          payment_method: "Cash",
+          payment_status: "Pending",
+        });
+      } else {
+        return;
+      }
+
+      upsertInvoiceState(updatedInv);
+      setPayingInvoice(updatedInv);
+      setPaymentStep("cashPending");
+    } catch (err) {
+      setBookingError(getApiErrorMessage(err));
+    } finally {
+      setIsBooking(false);
+    }
+  };
+
+  const handleDownloadBill = async (receipt: PaidReceipt) => {
+    setPdfError(null);
+    try {
+      await crmService.downloadInvoicePDF(receipt.invoiceNo);
+    } catch (err) {
+      setBookingError(getApiErrorMessage(err));
+    }
+  };
+
+  const handlePatientPdfAction = async (
+    kind: "invoice" | "prescription",
+    id: string,
+    mode: "download" | "print"
+  ) => {
+    setPdfError(null);
+    try {
+      if (kind === "invoice") {
+        await (mode === "download" ? crmService.downloadInvoicePDF(id) : crmService.printInvoicePDF(id));
+      } else {
+        await (mode === "download" ? crmService.downloadPrescriptionPDF(id) : crmService.printPrescriptionPDF(id));
+      }
+    } catch (err) {
+      setPdfError(getApiErrorMessage(err));
+    }
   };
 
   return (
@@ -536,6 +614,58 @@ export const PatientDashboard: React.FC = () => {
             </div>
           </div>
 
+          {pdfError && (
+            <div className="doctors-error-inline" role="alert" style={{ marginBottom: "16px", justifyContent: "space-between" }}>
+              <span>⚠️ {pdfError}</span>
+              <button type="button" className="retry-inline-btn" onClick={() => setPdfError(null)}>
+                Dismiss
+              </button>
+            </div>
+          )}
+
+          {pendingInvoices.length > 0 && (
+            <div
+              role="status"
+              style={{
+                display: "flex",
+                justifyContent: "space-between",
+                alignItems: "center",
+                gap: "12px",
+                flexWrap: "wrap",
+                padding: "12px 16px",
+                marginBottom: "16px",
+                borderRadius: "10px",
+                background: "rgba(245, 158, 11, 0.12)",
+                border: "1px solid rgba(217, 119, 6, 0.35)",
+              }}
+            >
+              <div style={{ fontSize: "13px", lineHeight: 1.5 }}>
+                <strong>💳 Pending OPD Fee Request{pendingInvoices.length > 1 ? ` (${pendingInvoices.length})` : ""}:</strong>{" "}
+                Invoice <strong>{pendingInvoices[0].invoice_no}</strong> ({pendingInvoices[0].doctor_name || "OPD"} — <strong>₹{pendingInvoices[0].total_amount}</strong>).{" "}
+                {pendingInvoices[0].payment_method === "Cash"
+                  ? "Cash selected — pay at Reception counter to unlock your Invoice PDF."
+                  : "Choose UPI (instant) or Cash at Reception."}
+              </div>
+              <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                <button
+                  type="button"
+                  className="action-btn start"
+                  onClick={() => openPaymentForInvoice(pendingInvoices[0])}
+                >
+                  {pendingInvoices[0].payment_method === "Cash" ? "💵 View / Switch Mode" : "💳 Pay Now (UPI / Cash)"}
+                </button>
+                <button
+                  type="button"
+                  className="action-btn"
+                  style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                  onClick={() => setActiveTab("billing")}
+                >
+                  View Bills
+                </button>
+              </div>
+            </div>
+          )}
+
           {/* Top Metrics Cards */}
           <div className="stats-grid">
             <div className="stat-card blue">
@@ -622,56 +752,83 @@ export const PatientDashboard: React.FC = () => {
                             </span>
                           </td>
                           <td>
-                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
-                              {apt.status === "Approved" && (
-                                <button
-                                  type="button"
-                                  className="action-btn start"
-                                  onClick={() => openUpiPaymentForAppointment(apt)}
-                                >
-                                  💳 Pay Fee (UPI)
-                                </button>
-                              )}
-                              {(apt.status === "Confirmed" || apt.status === "Completed") && (
-                                <button
-                                  type="button"
-                                  className="action-btn complete"
-                                  onClick={() => {
-                                    setFeedbackApt(apt);
-                                    setFbRating(5);
-                                    setFbComment("");
-                                  }}
-                                >
-                                  ⭐ Rate
-                                </button>
-                              )}
-                              {apt.status !== "Completed" && apt.status !== "Cancelled" ? (
-                                <>
-                                  <button
-                                    type="button"
-                                    className="action-btn"
-                                    style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
-                                    onClick={() => {
-                                      setRescheduleApt(apt);
-                                      setReschedDate(apt.date);
-                                      setReschedTime(apt.time);
-                                    }}
-                                  >
-                                    🗓️ Reschedule
-                                  </button>
-                                  <button
-                                    type="button"
-                                    className="action-btn"
-                                    style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)" }}
-                                    onClick={() => handleCancelAppointment(apt.id)}
-                                  >
-                                    Cancel
-                                  </button>
-                                </>
-                              ) : (
-                                <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>—</span>
-                              )}
-                            </div>
+                            {(() => {
+                              const linkedInv = invoicesList.find(
+                                (inv) => inv.appointment_ref && inv.appointment_ref === apt.id
+                              );
+                              return (
+                                <div style={{ display: "flex", gap: "6px", flexWrap: "wrap", alignItems: "center" }}>
+                                  {linkedInv?.payment_status === "Paid" ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="action-btn complete"
+                                        onClick={() => handlePatientPdfAction("invoice", linkedInv.invoice_no, "download")}
+                                      >
+                                        ⬇ Invoice PDF
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="action-btn"
+                                        style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                                        onClick={() => handlePatientPdfAction("invoice", linkedInv.invoice_no, "print")}
+                                      >
+                                        🖨️ Print A4
+                                      </button>
+                                    </>
+                                  ) : (apt.status === "Approved" || linkedInv?.payment_status === "Pending") ? (
+                                    <button
+                                      type="button"
+                                      className="action-btn start"
+                                      onClick={() => openPaymentForAppointment(apt, linkedInv)}
+                                    >
+                                      {linkedInv?.payment_method === "Cash"
+                                        ? "💵 Cash Pending (Pay / Switch)"
+                                        : "💳 Pay Fee (UPI / Cash)"}
+                                    </button>
+                                  ) : null}
+                                  {(apt.status === "Confirmed" || apt.status === "Completed") && (
+                                    <button
+                                      type="button"
+                                      className="action-btn complete"
+                                      onClick={() => {
+                                        setFeedbackApt(apt);
+                                        setFbRating(5);
+                                        setFbComment("");
+                                      }}
+                                    >
+                                      ⭐ Rate
+                                    </button>
+                                  )}
+                                  {apt.status !== "Completed" && apt.status !== "Cancelled" ? (
+                                    <>
+                                      <button
+                                        type="button"
+                                        className="action-btn"
+                                        style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                                        onClick={() => {
+                                          setRescheduleApt(apt);
+                                          setReschedDate(apt.date);
+                                          setReschedTime(apt.time);
+                                        }}
+                                      >
+                                        🗓️ Reschedule
+                                      </button>
+                                      <button
+                                        type="button"
+                                        className="action-btn"
+                                        style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)" }}
+                                        onClick={() => handleCancelAppointment(apt.id)}
+                                      >
+                                        Cancel
+                                      </button>
+                                    </>
+                                  ) : (
+                                    <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>—</span>
+                                  )}
+                                </div>
+                              );
+                            })()}
                           </td>
                         </tr>
                       ))
@@ -897,12 +1054,13 @@ export const PatientDashboard: React.FC = () => {
                       <th>Date</th>
                       <th>Prescribed Medicines</th>
                       <th>Dosage Instructions</th>
+                      <th>Action</th>
                     </tr>
                   </thead>
                   <tbody>
                     {prescriptions.length === 0 ? (
                       <tr>
-                        <td colSpan={5} className="empty-state">
+                        <td colSpan={6} className="empty-state">
                           No digital prescriptions available.
                         </td>
                       </tr>
@@ -914,6 +1072,24 @@ export const PatientDashboard: React.FC = () => {
                           <td>{rx.date}</td>
                           <td>{rx.medicines}</td>
                           <td>{rx.dosage}</td>
+                          <td>
+                            <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                              <button
+                                type="button"
+                                className="action-btn start"
+                                onClick={() => handlePatientPdfAction("prescription", rx.id, "download")}
+                              >
+                                ⬇ PDF
+                              </button>
+                              <button
+                                type="button"
+                                className="action-btn complete"
+                                onClick={() => handlePatientPdfAction("prescription", rx.id, "print")}
+                              >
+                                🖨️ Print A4
+                              </button>
+                            </div>
+                          </td>
                         </tr>
                       ))
                     )}
@@ -1060,17 +1236,45 @@ export const PatientDashboard: React.FC = () => {
                             </span>
                           </td>
                           <td>
-                            {inv.payment_status === "Pending" ? (
-                              <button
-                                type="button"
-                                className="action-btn start"
-                                onClick={() => handlePayInvoice(inv.invoice_no)}
-                              >
-                                Pay Now (UPI)
-                              </button>
-                            ) : (
-                              <span style={{ color: "#15803d", fontWeight: 600, fontSize: "12px" }}>Settled</span>
-                            )}
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                              {inv.payment_status === "Pending" ? (
+                                <>
+                                  <button
+                                    type="button"
+                                    className="action-btn start"
+                                    onClick={() => openPaymentForInvoice(inv)}
+                                  >
+                                    {inv.payment_method === "Cash"
+                                      ? "💵 Cash Pending (Pay / Switch)"
+                                      : "💳 Pay Now (UPI / Cash)"}
+                                  </button>
+                                  {inv.payment_method === "Cash" && (
+                                    <span style={{ color: "#b45309", fontWeight: 600, fontSize: "12px" }}>
+                                      Pay at Reception to unlock PDF
+                                    </span>
+                                  )}
+                                </>
+                              ) : (
+                                <>
+                                  <span style={{ color: "#15803d", fontWeight: 600, fontSize: "12px" }}>✓ Paid</span>
+                                  <button
+                                    type="button"
+                                    className="action-btn complete"
+                                    onClick={() => handlePatientPdfAction("invoice", inv.invoice_no, "download")}
+                                  >
+                                    ⬇ Invoice PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                                    onClick={() => handlePatientPdfAction("invoice", inv.invoice_no, "print")}
+                                  >
+                                    🖨️ Print A4
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -1091,7 +1295,6 @@ export const PatientDashboard: React.FC = () => {
             const isFemale = genderNormalized === "female" || genderNormalized === "f";
             const cardQrPayload = JSON.stringify({
               name: patientDisplayName,
-              username: effectiveUsername,
               gender: patientProfile?.gender || "N/A",
               address: patientProfile?.address || "Not provided",
               vitals: latestVital
@@ -1107,7 +1310,7 @@ export const PatientDashboard: React.FC = () => {
                   <div>
                     <h3>Digital Patient Health Card</h3>
                     <div className="tab-account-badge">
-                      🪪 Smart Hospital ID: <strong>@{effectiveUsername || "patient"}</strong>
+                      🪪 Smart Hospital ID: <strong>{patientProfile?.id ? `#PAT-${patientProfile.id}` : patientDisplayName}</strong>
                     </div>
                   </div>
                   <div style={{ display: "flex", gap: "10px", flexWrap: "wrap" }}>
@@ -1165,7 +1368,6 @@ export const PatientDashboard: React.FC = () => {
                     <div className="patient-id-details">
                       <div className="patient-id-name-row">
                         <h4>{patientDisplayName}</h4>
-                        <span className="pill-tag role-patient">@{effectiveUsername || "patient"}</span>
                       </div>
                       <p className="patient-id-address">
                         <strong>Address:</strong> {patientProfile?.address || "Address not updated yet"}
@@ -1341,13 +1543,17 @@ export const PatientDashboard: React.FC = () => {
         </main>
       </div>
 
-      {/* UPI Advance Payment Popup Modal */}
+      {/* OPD Payment Modal (UPI Online or Cash at Reception) */}
       {paymentModalOpen && (
         <div className="upi-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="upi-modal-title">
           <div className="upi-modal-card">
             <div className="upi-modal-header">
               <h3 id="upi-modal-title">
-                {paymentStep === "qr" ? "OPD Advance UPI Payment" : "Payment Successful"}
+                {paymentStep === "qr"
+                  ? "OPD Fee Payment"
+                  : paymentStep === "cashPending"
+                  ? "Cash Payment Selected"
+                  : "Payment Successful"}
               </h3>
               <button
                 type="button"
@@ -1364,28 +1570,114 @@ export const PatientDashboard: React.FC = () => {
               </button>
             </div>
 
-            {paymentStep === "qr" && payingAppointment ? (
+            {paymentStep === "qr" && (payingAppointment || payingInvoice) ? (
               <div className="upi-modal-body">
                 <div className="upi-summary-box">
+                  {payingInvoice && (
+                    <div><span>Invoice No.</span><strong>{payingInvoice.invoice_no}</strong></div>
+                  )}
                   <div><span>Patient Name</span><strong>{patientDisplayName}</strong></div>
-                  <div><span>Concern / Reason</span><strong>{payingAppointment.reason || "General OPD Consultation"}</strong></div>
-                  <div><span>Doctor Name</span><strong>{payingAppointment.doctorName}</strong></div>
-                  <div><span>Doctor Fee</span><strong className="upi-fee-highlight">₹{activePayFee}</strong></div>
+                  <div>
+                    <span>Concern / Description</span>
+                    <strong>{payingAppointment?.reason || payingInvoice?.description || "General OPD Consultation"}</strong>
+                  </div>
+                  <div>
+                    <span>Doctor Name</span>
+                    <strong>{payingAppointment?.doctorName || payingInvoice?.doctor_name || "OPD Consultation"}</strong>
+                  </div>
+                  <div><span>Consultation Fee</span><strong className="upi-fee-highlight">₹{activePayFee}</strong></div>
                 </div>
 
-                <div className="upi-qr-section">
-                  <QrCodeBox
-                    value={`upi://pay?pa=${HOSPITAL_UPI_ID}&pn=Hospital%20CRM&am=${activePayFee}&cu=INR&tn=${encodeURIComponent(`OPD ${payingAppointment.doctorName}`)}`}
-                    size={176}
-                    alt="Hospital UPI Payment QR"
-                  />
-                  <div className="upi-id-pill">
-                    <span>Hospital UPI ID:</span> <strong>{HOSPITAL_UPI_ID}</strong>
-                  </div>
-                  <p className="upi-doc-note">
-                    Paying advance OPD fee for <strong>{payingAppointment.doctorName}</strong>
-                  </p>
+                {/* Payment Mode Selector */}
+                <div
+                  role="tablist"
+                  aria-label="Payment method"
+                  style={{
+                    display: "grid",
+                    gridTemplateColumns: "1fr 1fr",
+                    gap: "8px",
+                    marginBottom: "14px",
+                  }}
+                >
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentMode === "UPI"}
+                    onClick={() => {
+                      setPaymentMode("UPI");
+                      setBookingError(null);
+                    }}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border: paymentMode === "UPI" ? "2px solid var(--primary-color, #2563eb)" : "1px solid var(--border-color, #cbd5e1)",
+                      background: paymentMode === "UPI" ? "var(--primary-light, #eff6ff)" : "transparent",
+                      color: paymentMode === "UPI" ? "var(--primary-dark, #1d4ed8)" : "inherit",
+                      fontWeight: 600,
+                      fontSize: "13px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    📱 Pay Online (UPI)
+                  </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={paymentMode === "Cash"}
+                    onClick={() => {
+                      setPaymentMode("Cash");
+                      setBookingError(null);
+                    }}
+                    style={{
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border: paymentMode === "Cash" ? "2px solid #d97706" : "1px solid var(--border-color, #cbd5e1)",
+                      background: paymentMode === "Cash" ? "rgba(245, 158, 11, 0.14)" : "transparent",
+                      color: paymentMode === "Cash" ? "#b45309" : "inherit",
+                      fontWeight: 600,
+                      fontSize: "13px",
+                      cursor: "pointer",
+                    }}
+                  >
+                    💵 Cash at Reception
+                  </button>
                 </div>
+
+                {paymentMode === "UPI" ? (
+                  <div className="upi-qr-section">
+                    <QrCodeBox
+                      value={`upi://pay?pa=${HOSPITAL_UPI_ID}&pn=Hospital%20CRM&am=${activePayFee}&cu=INR&tn=${encodeURIComponent(`OPD ${payingAppointment?.doctorName || payingInvoice?.doctor_name || "Fee"}`)}`}
+                      size={176}
+                      alt="Hospital UPI Payment QR"
+                    />
+                    <div className="upi-id-pill">
+                      <span>Hospital UPI ID:</span> <strong>{HOSPITAL_UPI_ID}</strong>
+                    </div>
+                    <p className="upi-doc-note">
+                      Instant confirmation & Invoice PDF for <strong>{payingAppointment?.doctorName || payingInvoice?.doctor_name || "OPD"}</strong>
+                    </p>
+                  </div>
+                ) : (
+                  <div
+                    style={{
+                      padding: "14px 16px",
+                      borderRadius: "10px",
+                      background: "rgba(245, 158, 11, 0.1)",
+                      border: "1px solid rgba(217, 119, 6, 0.35)",
+                      marginBottom: "14px",
+                      fontSize: "13px",
+                      lineHeight: 1.6,
+                    }}
+                  >
+                    <p style={{ margin: "0 0 6px 0", fontWeight: 700, color: "#b45309" }}>
+                      💵 Pay ₹{activePayFee} Cash at Hospital Reception Counter
+                    </p>
+                    <p style={{ margin: 0, color: "var(--text-muted)" }}>
+                      After confirming Cash mode, pay at the Reception desk. Once the receptionist marks your bill as{" "}
+                      <strong>Paid</strong>, your appointment is confirmed and your <strong>A4 Invoice PDF</strong> will unlock on both portals.
+                    </p>
+                  </div>
+                )}
 
                 {bookingError && (
                   <div className="doctors-error-inline" role="alert" style={{ marginBottom: "12px" }}>
@@ -1403,13 +1695,70 @@ export const PatientDashboard: React.FC = () => {
                   >
                     Cancel
                   </button>
+                  {paymentMode === "UPI" ? (
+                    <button
+                      type="button"
+                      className="submit-presc-btn"
+                      onClick={handleConfirmUpiPayment}
+                      disabled={isBooking}
+                    >
+                      {isBooking ? "Confirming..." : "I Have Paid (UPI) — Confirm"}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      className="submit-presc-btn"
+                      onClick={handleSelectCashPayment}
+                      disabled={isBooking}
+                    >
+                      {isBooking ? "Saving..." : "Confirm Cash at Reception"}
+                    </button>
+                  )}
+                </div>
+              </div>
+            ) : paymentStep === "cashPending" ? (
+              <div className="upi-success-body">
+                <div
+                  className="upi-green-tick"
+                  aria-hidden="true"
+                  style={{ background: "#fef3c7", color: "#b45309" }}
+                >
+                  💵
+                </div>
+                <h4>Cash Payment Requested</h4>
+                <p className="upi-success-sub">
+                  Invoice <strong>{payingInvoice?.invoice_no || "Pending"}</strong> • Mode: <strong>Cash</strong>
+                </p>
+
+                <div className="upi-summary-box">
+                  <div><span>Patient Name</span><strong>{patientDisplayName}</strong></div>
+                  <div><span>Doctor Name</span><strong>{payingAppointment?.doctorName || payingInvoice?.doctor_name || "OPD Consultation"}</strong></div>
+                  <div><span>Amount Due at Reception</span><strong className="upi-fee-highlight">₹{activePayFee}</strong></div>
+                  <div><span>Status</span><strong>Pending Reception Confirmation</strong></div>
+                </div>
+
+                <p style={{ fontSize: "13px", color: "var(--text-muted)", marginBottom: "14px", lineHeight: 1.5 }}>
+                  Please pay <strong>₹{activePayFee}</strong> in cash at Reception Desk. Once the receptionist marks it Paid, you can download your official Invoice PDF from <strong>My Appointments</strong> or <strong>Bills & Invoices</strong>.
+                </p>
+
+                <div className="upi-modal-actions">
                   <button
                     type="button"
                     className="submit-presc-btn"
-                    onClick={handleConfirmUpiPayment}
-                    disabled={isBooking}
+                    onClick={() => {
+                      setPaymentModalOpen(false);
+                      setActiveTab("billing");
+                    }}
                   >
-                    {isBooking ? "Confirming..." : "I Have Paid — Confirm Booking"}
+                    View Bills & Invoices
+                  </button>
+                  <button
+                    type="button"
+                    className="secondary-button"
+                    style={{ marginTop: 0 }}
+                    onClick={() => setPaymentModalOpen(false)}
+                  >
+                    Done
                   </button>
                 </div>
               </div>
@@ -1435,7 +1784,7 @@ export const PatientDashboard: React.FC = () => {
                       className="submit-presc-btn"
                       onClick={() => handleDownloadBill(paidReceipt)}
                     >
-                      ⬇ Download Bill
+                      ⬇ Download Invoice PDF
                     </button>
                     <button
                       type="button"

@@ -27,3 +27,7 @@ dist-ssr
 .env 
 .env.* 
 !.env.example
+
+# Local Go workspace bridge for gopls multi-folder IDE support
+go.work
+go.work.sum

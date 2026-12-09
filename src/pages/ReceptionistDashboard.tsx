@@ -1,14 +1,21 @@
-import React, { useState, useEffect, useCallback } from "react";
+import React, { useState, useEffect } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
 import { adminService } from "../service/adminService";
-import { crmService, type AppointmentRecord, type BedWardRecord, type InvoiceRecord } from "../service/crmService";
+import {
+  crmService,
+  type AppointmentRecord,
+  type BedRequestRecord,
+  type BedWardRecord,
+  type InvoiceRecord,
+  type MedicineRecord,
+} from "../service/crmService";
 import { getApiErrorMessage } from "../service/api";
 import { getEffectiveUsername } from "../utils/roleUtils";
 import "./ReceptionistDashboard.css";
 import logoImg from "../assets/Hospital CRM Healthcare Logo (1).png";
 import ThemeToggle from "../components/ThemeToggle";
-import type { DoctorProfile } from "../types/admin";
+import type { DoctorProfile, PatientProfile } from "../types/admin";
 
 interface OPDToken {
   tokenNumber: string;
@@ -25,7 +32,7 @@ export const ReceptionistDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"tokens" | "requests" | "newWalkIn" | "billing" | "beds" | "doctors">("tokens");
+  const [activeTab, setActiveTab] = useState<"tokens" | "requests" | "newWalkIn" | "billing" | "beds" | "pharmacy" | "doctors">("tokens");
 
   // Dynamic API Doctors List
   const [doctorsList, setDoctorsList] = useState<DoctorProfile[]>([]);
@@ -35,19 +42,51 @@ export const ReceptionistDashboard: React.FC = () => {
   const [tokensList, setTokensList] = useState<OPDToken[]>([]);
   const [opdRequests, setOpdRequests] = useState<AppointmentRecord[]>([]);
   const [bedsList, setBedsList] = useState<BedWardRecord[]>([]);
+  const [bedRequests, setBedRequests] = useState<BedRequestRecord[]>([]);
+  const [selectedBedForRequest, setSelectedBedForRequest] = useState<Record<string, string>>({});
+  const [bedActionMsg, setBedActionMsg] = useState("");
+  const [bedActionError, setBedActionError] = useState("");
   const [bedAssignPatient, setBedAssignPatient] = useState<Record<string, string>>({});
+
+  // Pharmacy / Medicine Inventory State (Receptionist & Admin editable)
+  const [medicinesList, setMedicinesList] = useState<MedicineRecord[]>([]);
+  const [medSearchQuery, setMedSearchQuery] = useState("");
+  const [newMedName, setNewMedName] = useState("");
+  const [newMedCat, setNewMedCat] = useState("General");
+  const [newMedQty, setNewMedQty] = useState("50");
+  const [newMedPrice, setNewMedPrice] = useState("50");
+  const [newMedExpiry, setNewMedExpiry] = useState("2027-12-31");
+  const [newMedSupplier, setNewMedSupplier] = useState("Cipla Health");
+  const [medMsg, setMedMsg] = useState("");
+  const [medError, setMedError] = useState("");
+  const [editingMedicine, setEditingMedicine] = useState<MedicineRecord | null>(null);
+  const [editMedName, setEditMedName] = useState("");
+  const [editMedCat, setEditMedCat] = useState("");
+  const [editMedQty, setEditMedQty] = useState("0");
+  const [editMedPrice, setEditMedPrice] = useState("0");
+  const [editMedExpiry, setEditMedExpiry] = useState("");
+  const [editMedSupplier, setEditMedSupplier] = useState("");
+  const [isSavingMedEdit, setIsSavingMedEdit] = useState(false);
   const [invoicesList, setInvoicesList] = useState<InvoiceRecord[]>([]);
   const [requestActionMsg, setRequestActionMsg] = useState("");
 
   // Billing Form State
+  const [patientsList, setPatientsList] = useState<PatientProfile[]>([]);
+  const [billPatientUserId, setBillPatientUserId] = useState("");
   const [billPatientName, setBillPatientName] = useState("");
   const [billDoctorName, setBillDoctorName] = useState("");
   const [billDesc, setBillDesc] = useState("OPD Consultation");
   const [billConsultFee, setBillConsultFee] = useState("500");
   const [billLabFee, setBillLabFee] = useState("0");
+  const [billMedicineFee, setBillMedicineFee] = useState("0");
+  const [billRoomFee, setBillRoomFee] = useState("0");
+  const [billDiscount, setBillDiscount] = useState("0");
+  const [billTaxPercent, setBillTaxPercent] = useState("0");
   const [billMethod, setBillMethod] = useState("UPI");
   const [billStatus, setBillStatus] = useState<"Pending" | "Paid">("Paid");
   const [billMsg, setBillMsg] = useState("");
+  const [billError, setBillError] = useState("");
+  const [isCreatingBill, setIsCreatingBill] = useState(false);
 
   // New Walk-in Registration State
   const [walkInName, setWalkInName] = useState("");
@@ -57,7 +96,7 @@ export const ReceptionistDashboard: React.FC = () => {
   const [priority, setPriority] = useState<"Normal" | "Urgent">("Normal");
   const [tokenCreatedMsg, setTokenCreatedMsg] = useState("");
 
-  const fetchDoctors = useCallback(async () => {
+  const fetchDoctors = async () => {
     setIsLoadingDoctors(true);
     try {
       const data = await adminService.getDoctorData();
@@ -67,15 +106,18 @@ export const ReceptionistDashboard: React.FC = () => {
     } finally {
       setIsLoadingDoctors(false);
     }
-  }, []);
+  };
 
-  const fetchOPDTokens = useCallback(async () => {
+  const fetchOPDTokens = async () => {
     try {
-      const [data, invData, aptData, bedData] = await Promise.all([
+      const [data, invData, aptData, bedData, patData, bedReqData, medData] = await Promise.all([
         crmService.getOPDTokens(),
         crmService.getInvoices(),
         crmService.getAppointments(),
         crmService.getBeds().catch(() => []),
+        adminService.getPatientData().catch(() => []),
+        crmService.getBedRequests().catch(() => []),
+        crmService.getMedicines().catch(() => []),
       ]);
       setTokensList(
         data.map((t) => ({
@@ -92,10 +134,13 @@ export const ReceptionistDashboard: React.FC = () => {
       setInvoicesList(invData || []);
       setOpdRequests(aptData || []);
       setBedsList(bedData || []);
+      setPatientsList(patData || []);
+      setBedRequests(bedReqData || []);
+      setMedicinesList(medData || []);
     } catch (err) {
       console.warn("Failed to fetch OPD tokens/invoices:", getApiErrorMessage(err));
     }
-  }, []);
+  };
 
   const handleReassignDoctor = async (refId: string, newDoctorName: string) => {
     const matchedDoc = doctorsList.find((d) => d.doctor_name === newDoctorName);
@@ -119,18 +164,46 @@ export const ReceptionistDashboard: React.FC = () => {
 
   const handleApproveOpdRequest = async (apt: AppointmentRecord) => {
     try {
+      const matchedDoc = doctorsList.find((d) => d.doctor_name === apt.doctor_name);
+      const consultFee =
+        matchedDoc && matchedDoc.consultation_fee > 0 ? matchedDoc.consultation_fee : 500;
+
       const updated = await crmService.updateAppointmentDetails(apt.ref_id, {
         doctor_name: apt.doctor_name,
         speciality: apt.speciality,
         status: "Approved",
       });
+
+      const billReq = await crmService.createInvoice({
+        appointment_ref: apt.ref_id,
+        patient_username: apt.patient_username,
+        patient_name: apt.patient_name || apt.patient_username || "Patient",
+        doctor_name: apt.doctor_name,
+        department: apt.speciality,
+        description: apt.reason
+          ? `OPD Fee (${apt.date}) — ${apt.reason}`
+          : `OPD Consultation (${apt.date})`,
+        consultation_fee: consultFee,
+        lab_charges: 0,
+        payment_method: "Pending Selection",
+        payment_status: "Pending",
+      });
+
       setOpdRequests((prev) =>
         prev.map((a) => (a.ref_id === apt.ref_id ? updated : a))
       );
-      setRequestActionMsg(`Approved ${apt.ref_id} — patient can now pay via UPI!`);
-      setTimeout(() => setRequestActionMsg(""), 2500);
+      setInvoicesList((prev) => {
+        const exists = prev.some((inv) => inv.invoice_no === billReq.invoice_no);
+        return exists
+          ? prev.map((inv) => (inv.invoice_no === billReq.invoice_no ? billReq : inv))
+          : [billReq, ...prev];
+      });
+      setRequestActionMsg(
+        `Approved ${apt.ref_id}! Fee request (${billReq.invoice_no} • ₹${consultFee}) sent to patient.`
+      );
+      setTimeout(() => setRequestActionMsg(""), 3000);
     } catch (err) {
-      console.warn("Failed to approve OPD request:", getApiErrorMessage(err));
+      setBillError(getApiErrorMessage(err));
     }
   };
 
@@ -145,44 +218,142 @@ export const ReceptionistDashboard: React.FC = () => {
     }
   };
 
+  const billSubTotal =
+    (parseFloat(billConsultFee) || 0) +
+    (parseFloat(billLabFee) || 0) +
+    (parseFloat(billMedicineFee) || 0) +
+    (parseFloat(billRoomFee) || 0);
+  const billNet = Math.max(0, billSubTotal - (parseFloat(billDiscount) || 0));
+  const billEstimatedTotal = billNet + (billNet * (parseFloat(billTaxPercent) || 0)) / 100;
+
   const handleCreateInvoice = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!billPatientName.trim()) return;
+    setBillError("");
+    setBillMsg("");
+    if (!billPatientName.trim()) {
+      setBillError("Patient name is required.");
+      return;
+    }
+    if (billEstimatedTotal <= 0) {
+      setBillError("Invoice total amount must be greater than ₹0.");
+      return;
+    }
+    const matchedPatient = patientsList.find((p) => String(p.user_id) === billPatientUserId);
+    const matchedDoctor = doctorsList.find((d) => d.doctor_name === billDoctorName);
+    setIsCreatingBill(true);
     try {
       const saved = await crmService.createInvoice({
         patient_name: billPatientName.trim(),
+        patient_age: matchedPatient?.age || undefined,
+        patient_gender: matchedPatient?.gender !== "N/A" ? matchedPatient?.gender : undefined,
+        patient_phone: matchedPatient?.contact_number || undefined,
         doctor_name: billDoctorName,
+        department: matchedDoctor?.doctor_type || undefined,
         description: billDesc.trim() || "OPD Consultation",
         consultation_fee: parseFloat(billConsultFee) || 0,
         lab_charges: parseFloat(billLabFee) || 0,
+        medicine_charges: parseFloat(billMedicineFee) || 0,
+        room_charges: parseFloat(billRoomFee) || 0,
+        discount: parseFloat(billDiscount) || 0,
+        tax_percent: parseFloat(billTaxPercent) || 0,
         payment_method: billMethod,
         payment_status: billStatus,
       });
       setInvoicesList((prev) => [saved, ...prev]);
+      setBillPatientUserId("");
       setBillPatientName("");
       setBillLabFee("0");
-      setBillMsg(`Invoice ${saved.invoice_no} created (₹${saved.total_amount})!`);
+      setBillMedicineFee("0");
+      setBillRoomFee("0");
+      setBillDiscount("0");
+      setBillMsg(`Invoice ${saved.invoice_no} created (₹${saved.total_amount.toFixed(2)})!`);
       setTimeout(() => setBillMsg(""), 2500);
     } catch (err) {
-      setBillMsg(`Error: ${getApiErrorMessage(err)}`);
+      setBillError(getApiErrorMessage(err));
+    } finally {
+      setIsCreatingBill(false);
     }
   };
 
-  const handleMarkInvoicePaid = async (invoiceNo: string) => {
+  const handleInvoicePdfAction = async (invoiceNo: string, mode: "download" | "print") => {
+    setBillError("");
     try {
-      const updated = await crmService.markInvoicePaid(invoiceNo, "Cash");
+      if (mode === "download") {
+        await crmService.downloadInvoicePDF(invoiceNo);
+      } else {
+        await crmService.printInvoicePDF(invoiceNo);
+      }
+    } catch (err) {
+      setBillError(getApiErrorMessage(err));
+    }
+  };
+
+  const handleMarkInvoicePaid = async (invoiceNo: string, preferredMethod?: string) => {
+    setBillError("");
+    const method =
+      preferredMethod && preferredMethod !== "Pending Selection" ? preferredMethod : "Cash";
+    try {
+      const updated = await crmService.markInvoicePaid(invoiceNo, method);
       setInvoicesList((prev) =>
         prev.map((inv) => (inv.invoice_no === invoiceNo ? updated : inv))
       );
+      if (updated.appointment_ref) {
+        setOpdRequests((prev) =>
+          prev.map((a) =>
+            a.ref_id === updated.appointment_ref ? { ...a, status: "Confirmed" } : a
+          )
+        );
+      }
+      setBillMsg(`Invoice ${updated.invoice_no} marked Paid (${updated.payment_method})! Invoice PDF ready.`);
+      setTimeout(() => setBillMsg(""), 3000);
     } catch (err) {
-      console.warn("Failed to mark invoice paid:", getApiErrorMessage(err));
+      setBillError(getApiErrorMessage(err));
+    }
+  };
+
+  const handleApproveBedRequest = async (req: BedRequestRecord) => {
+    setBedActionError("");
+    setBedActionMsg("");
+    const bedNumber = selectedBedForRequest[req.request_id];
+    if (!bedNumber) {
+      setBedActionError(`Please select an available bed for ${req.patient_name} first.`);
+      return;
+    }
+    try {
+      const result = await crmService.approveBedRequest(req.request_id, bedNumber);
+      setBedRequests((prev) =>
+        prev.map((r) => (r.request_id === req.request_id ? result.request : r))
+      );
+      setBedsList((prev) =>
+        prev.map((b) => (b.bed_number === result.bed.bed_number ? result.bed : b))
+      );
+      setBedActionMsg(`Approved! Bed ${result.bed.bed_number} assigned to ${req.patient_name}.`);
+      setTimeout(() => setBedActionMsg(""), 3000);
+    } catch (err) {
+      setBedActionError(getApiErrorMessage(err));
+    }
+  };
+
+  const handleRejectBedRequest = async (reqId: string) => {
+    setBedActionError("");
+    setBedActionMsg("");
+    try {
+      const updated = await crmService.rejectBedRequest(reqId);
+      setBedRequests((prev) => prev.map((r) => (r.request_id === reqId ? updated : r)));
+      setBedActionMsg(`Bed request ${reqId} declined.`);
+      setTimeout(() => setBedActionMsg(""), 2500);
+    } catch (err) {
+      setBedActionError(getApiErrorMessage(err));
     }
   };
 
   useEffect(() => {
-    fetchDoctors();
-    fetchOPDTokens();
-  }, [fetchDoctors, fetchOPDTokens]);
+    const timer = window.setTimeout(() => {
+      void fetchDoctors();
+      void fetchOPDTokens();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   const handleLogout = () => {
     logout();
@@ -306,7 +477,13 @@ export const ReceptionistDashboard: React.FC = () => {
               className={`menu-item ${activeTab === "beds" ? "active" : ""}`}
               onClick={() => setActiveTab("beds")}
             >
-              🛏️ Bed Allocation ({bedsList.filter((b) => b.status === "Available").length} Free)
+              🛏️ Bed Allocation ({bedRequests.filter((r) => r.status === "Pending").length} Req • {bedsList.filter((b) => b.status === "Available").length} Free)
+            </button>
+            <button
+              className={`menu-item ${activeTab === "pharmacy" ? "active" : ""}`}
+              onClick={() => setActiveTab("pharmacy")}
+            >
+              💊 Pharmacy Stock ({medicinesList.length})
             </button>
             <button
               className={`menu-item ${activeTab === "doctors" ? "active" : ""}`}
@@ -630,11 +807,48 @@ export const ReceptionistDashboard: React.FC = () => {
                                   ✕ Reject
                                 </button>
                               </div>
-                            ) : (
-                              <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
-                                {apt.status === "Approved" ? "Awaiting Payment" : apt.status}
-                              </span>
-                            )}
+                            ) : (() => {
+                              const linkedInv = invoicesList.find((inv) => inv.appointment_ref === apt.ref_id);
+                              if (linkedInv && linkedInv.payment_status === "Paid") {
+                                return (
+                                  <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                                    <span className="status-tag completed">Paid ({linkedInv.payment_method})</span>
+                                    <button
+                                      type="button"
+                                      className="action-btn complete"
+                                      onClick={() => handleInvoicePdfAction(linkedInv.invoice_no, "download")}
+                                    >
+                                      ⬇ Invoice PDF
+                                    </button>
+                                  </div>
+                                );
+                              }
+                              if (linkedInv && linkedInv.payment_status === "Pending") {
+                                return (
+                                  <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                                    <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                                      {linkedInv.payment_method === "Cash"
+                                        ? "💵 Cash Selected"
+                                        : "Awaiting Patient Payment"}
+                                    </span>
+                                    {linkedInv.payment_method === "Cash" && (
+                                      <button
+                                        type="button"
+                                        className="action-btn start"
+                                        onClick={() => handleMarkInvoicePaid(linkedInv.invoice_no, "Cash")}
+                                      >
+                                        ✓ Mark Cash Paid
+                                      </button>
+                                    )}
+                                  </div>
+                                );
+                              }
+                              return (
+                                <span style={{ fontSize: "12px", color: "var(--text-muted)" }}>
+                                  {apt.status === "Approved" ? "Awaiting Payment" : apt.status}
+                                </span>
+                              );
+                            })()}
                           </td>
                         </tr>
                       ))
@@ -756,8 +970,33 @@ export const ReceptionistDashboard: React.FC = () => {
                 </div>
               )}
 
-              <form onSubmit={handleCreateInvoice} className="prescription-form" style={{ marginBottom: "28px", maxWidth: "860px" }}>
+              {billError && (
+                <div className="alert-banner" role="alert" style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", marginBottom: "14px", padding: "12px 16px", borderRadius: "8px" }}>
+                  ⚠️ {billError}
+                </div>
+              )}
+
+              <form onSubmit={handleCreateInvoice} className="prescription-form" style={{ marginBottom: "28px", maxWidth: "920px" }}>
                 <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="bill-patient-select">Registered Patient (Optional)</label>
+                    <select
+                      id="bill-patient-select"
+                      value={billPatientUserId}
+                      onChange={(e) => {
+                        setBillPatientUserId(e.target.value);
+                        const matched = patientsList.find((p) => String(p.user_id) === e.target.value);
+                        if (matched) setBillPatientName(matched.patient_name);
+                      }}
+                    >
+                      <option value="">Walk-in / Custom Patient</option>
+                      {patientsList.map((p) => (
+                        <option key={p.id} value={String(p.user_id)}>
+                          {p.patient_name} ({p.age ? `${p.age}y ` : ""}{p.gender})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
                   <div className="form-group">
                     <label htmlFor="bill-patient">Patient Name</label>
                     <input
@@ -814,13 +1053,57 @@ export const ReceptionistDashboard: React.FC = () => {
                     />
                   </div>
                   <div className="form-group">
-                    <label htmlFor="bill-lab">Lab / Procedure Charges (₹)</label>
+                    <label htmlFor="bill-lab">Lab / Diagnostics (₹)</label>
                     <input
                       id="bill-lab"
                       type="number"
                       min="0"
                       value={billLabFee}
                       onChange={(e) => setBillLabFee(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-med">Medicine Charges (₹)</label>
+                    <input
+                      id="bill-med"
+                      type="number"
+                      min="0"
+                      value={billMedicineFee}
+                      onChange={(e) => setBillMedicineFee(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-room">Room / Bed Charges (₹)</label>
+                    <input
+                      id="bill-room"
+                      type="number"
+                      min="0"
+                      value={billRoomFee}
+                      onChange={(e) => setBillRoomFee(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="bill-discount">Discount (₹)</label>
+                    <input
+                      id="bill-discount"
+                      type="number"
+                      min="0"
+                      value={billDiscount}
+                      onChange={(e) => setBillDiscount(e.target.value)}
+                    />
+                  </div>
+                  <div className="form-group">
+                    <label htmlFor="bill-tax">GST / Tax (%)</label>
+                    <input
+                      id="bill-tax"
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={billTaxPercent}
+                      onChange={(e) => setBillTaxPercent(e.target.value)}
                     />
                   </div>
                   <div className="form-group">
@@ -848,8 +1131,8 @@ export const ReceptionistDashboard: React.FC = () => {
                   </div>
                 </div>
 
-                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }}>
-                  Generate Invoice (₹{(parseFloat(billConsultFee) || 0) + (parseFloat(billLabFee) || 0)})
+                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }} disabled={isCreatingBill}>
+                  {isCreatingBill ? "Generating..." : `Generate Hospital Invoice (₹${billEstimatedTotal.toFixed(2)})`}
                 </button>
               </form>
 
@@ -890,17 +1173,36 @@ export const ReceptionistDashboard: React.FC = () => {
                             </span>
                           </td>
                           <td>
-                            {inv.payment_status === "Pending" ? (
-                              <button
-                                type="button"
-                                className="action-btn start"
-                                onClick={() => handleMarkInvoicePaid(inv.invoice_no)}
-                              >
-                                Mark Paid
-                              </button>
-                            ) : (
-                              <span style={{ color: "#15803d", fontWeight: 600, fontSize: "12px" }}>Settled</span>
-                            )}
+                            <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                              {inv.payment_status === "Pending" ? (
+                                <button
+                                  type="button"
+                                  className="action-btn start"
+                                  onClick={() => handleMarkInvoicePaid(inv.invoice_no, inv.payment_method)}
+                                >
+                                  {inv.payment_method === "Cash" ? "💵 Mark Cash Paid" : "✓ Mark Paid"}
+                                </button>
+                              ) : (
+                                <>
+                                  <span style={{ color: "#15803d", fontWeight: 600, fontSize: "12px" }}>✓ Paid</span>
+                                  <button
+                                    type="button"
+                                    className="action-btn complete"
+                                    onClick={() => handleInvoicePdfAction(inv.invoice_no, "download")}
+                                  >
+                                    ⬇ Invoice PDF
+                                  </button>
+                                  <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ background: "var(--primary-light)", color: "var(--primary-dark)", border: "none" }}
+                                    onClick={() => handleInvoicePdfAction(inv.invoice_no, "print")}
+                                  >
+                                    🖨️ Print A4
+                                  </button>
+                                </>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -912,13 +1214,16 @@ export const ReceptionistDashboard: React.FC = () => {
           )}
 
           {/* Tab: Bed Allocation */}
-          {activeTab === "beds" && (
+          {activeTab === "beds" && (() => {
+            const availableBeds = bedsList.filter((b) => b.status === "Available");
+            const pendingBedRequests = bedRequests.filter((r) => r.status === "Pending");
+            return (
             <section className="dashboard-section">
               <div className="section-header">
                 <div>
                   <h3>Hospital Bed &amp; Ward Allocation</h3>
                   <div className="tab-account-badge">
-                    🛏️ Available Beds: <strong>{bedsList.filter((b) => b.status === "Available").length}</strong> / {bedsList.length}
+                    🛏️ Pending Doctor Requests: <strong>{pendingBedRequests.length}</strong> • Available Beds: <strong>{availableBeds.length}</strong> / {bedsList.length}
                   </div>
                 </div>
                 <button type="button" className="action-btn complete" onClick={fetchOPDTokens}>
@@ -926,6 +1231,113 @@ export const ReceptionistDashboard: React.FC = () => {
                 </button>
               </div>
 
+              {bedActionMsg && (
+                <div className="alert-banner success-alert" role="status" aria-live="polite">
+                  ✅ {bedActionMsg}
+                </div>
+              )}
+
+              {bedActionError && (
+                <div className="alert-banner" role="alert" style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", marginBottom: "14px", padding: "12px 16px", borderRadius: "8px" }}>
+                  ⚠️ {bedActionError}
+                </div>
+              )}
+
+              <h4 style={{ margin: "4px 0 12px" }}>
+                Doctor Bed Allocation Requests ({bedRequests.length})
+              </h4>
+              <div className="table-responsive" style={{ marginBottom: "28px" }}>
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Req ID</th>
+                      <th>Patient</th>
+                      <th>Requested By</th>
+                      <th>Preferred Ward</th>
+                      <th>Priority</th>
+                      <th>Reason</th>
+                      <th>Status</th>
+                      <th>Approve &amp; Assign Bed</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {bedRequests.length === 0 ? (
+                      <tr>
+                        <td colSpan={8} className="empty-state">
+                          No bed allocation requests from doctors yet.
+                        </td>
+                      </tr>
+                    ) : (
+                      bedRequests.map((req) => (
+                        <tr key={req.request_id}>
+                          <td><strong>{req.request_id}</strong></td>
+                          <td><strong>{req.patient_name}</strong></td>
+                          <td>Dr. {req.requested_by_doctor}</td>
+                          <td>{req.preferred_ward || "General Ward"}</td>
+                          <td>
+                            <span className={`priority-tag ${req.priority === "Normal" ? "normal" : "urgent"}`}>
+                              {req.priority}
+                            </span>
+                          </td>
+                          <td>{req.reason || "—"}</td>
+                          <td>
+                            <span className={`status-tag ${req.status === "Approved" ? "completed" : req.status === "Pending" ? "pending" : "cancelled"}`}>
+                              {req.status === "Approved" && req.assigned_bed_number
+                                ? `Assigned: ${req.assigned_bed_number}`
+                                : req.status}
+                            </span>
+                          </td>
+                          <td>
+                            {req.status === "Pending" ? (
+                              <div style={{ display: "flex", gap: "6px", alignItems: "center", flexWrap: "wrap" }}>
+                                <select
+                                  value={selectedBedForRequest[req.request_id] || ""}
+                                  onChange={(e) =>
+                                    setSelectedBedForRequest((prev) => ({
+                                      ...prev,
+                                      [req.request_id]: e.target.value,
+                                    }))
+                                  }
+                                  style={{ padding: "6px 8px", borderRadius: "6px", border: "1px solid var(--border-input)", background: "var(--bg-card)", color: "var(--text-primary)" }}
+                                >
+                                  <option value="">Select Free Bed...</option>
+                                  {availableBeds.map((bed) => (
+                                    <option key={bed.bed_number} value={bed.bed_number}>
+                                      {bed.bed_number} — {bed.ward_name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  className="action-btn start"
+                                  disabled={availableBeds.length === 0}
+                                  onClick={() => handleApproveBedRequest(req)}
+                                >
+                                  Approve &amp; Assign
+                                </button>
+                                <button
+                                  type="button"
+                                  className="action-btn"
+                                  style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)" }}
+                                  onClick={() => handleRejectBedRequest(req.request_id)}
+                                >
+                                  Reject
+                                </button>
+                              </div>
+                            ) : (
+                              <span style={{ color: "var(--text-muted)", fontSize: "12px" }}>
+                                {req.approved_by ? `By @${req.approved_by}` : "Processed"}
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              <h4 style={{ margin: "0 0 12px" }}>All Hospital Beds &amp; Wards</h4>
               <div className="table-responsive">
                 <table className="data-table">
                   <thead>
@@ -968,12 +1380,16 @@ export const ReceptionistDashboard: React.FC = () => {
                                 onClick={async () => {
                                   const pName = (bedAssignPatient[b.bed_number] || "").trim();
                                   if (!pName) return;
-                                  const updated = await crmService.updateBed(b.bed_number, {
-                                    status: "Occupied",
-                                    patient_name: pName,
-                                  });
-                                  setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
-                                  setBedAssignPatient((prev) => ({ ...prev, [b.bed_number]: "" }));
+                                  try {
+                                    const updated = await crmService.updateBed(b.bed_number, {
+                                      status: "Occupied",
+                                      patient_name: pName,
+                                    });
+                                    setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                                    setBedAssignPatient((prev) => ({ ...prev, [b.bed_number]: "" }));
+                                  } catch (err) {
+                                    setBedActionError(getApiErrorMessage(err));
+                                  }
                                 }}
                               >
                                 Assign
@@ -984,11 +1400,15 @@ export const ReceptionistDashboard: React.FC = () => {
                               type="button"
                               className="action-btn complete"
                               onClick={async () => {
-                                const updated = await crmService.updateBed(b.bed_number, {
-                                  status: "Available",
-                                  patient_name: "",
-                                });
-                                setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                                try {
+                                  const updated = await crmService.updateBed(b.bed_number, {
+                                    status: "Available",
+                                    patient_name: "",
+                                  });
+                                  setBedsList((prev) => prev.map((x) => (x.bed_number === b.bed_number ? updated : x)));
+                                } catch (err) {
+                                  setBedActionError(getApiErrorMessage(err));
+                                }
                               }}
                             >
                               Discharge / Free
@@ -1003,7 +1423,193 @@ export const ReceptionistDashboard: React.FC = () => {
                 </table>
               </div>
             </section>
-          )}
+            );
+          })()}
+
+          {/* Tab: Pharmacy / Medicine Inventory (Editable by Receptionist & Admin) */}
+          {activeTab === "pharmacy" && (() => {
+            const filteredMeds = medicinesList.filter((m) => {
+              const q = medSearchQuery.trim().toLowerCase();
+              if (!q) return true;
+              return (
+                m.name.toLowerCase().includes(q) ||
+                (m.category || "").toLowerCase().includes(q) ||
+                (m.supplier || "").toLowerCase().includes(q)
+              );
+            });
+            return (
+              <section className="dashboard-section">
+                <div className="section-header">
+                  <div>
+                    <h3>Pharmacy &amp; Medicine Inventory</h3>
+                    <div className="tab-account-badge">
+                      💊 Low Stock (&lt; 15 units): <strong>{medicinesList.filter((m) => m.stock_qty < 15).length}</strong>
+                    </div>
+                  </div>
+                  <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                    <input
+                      type="search"
+                      className="table-search-input"
+                      placeholder="Search medicine, category..."
+                      value={medSearchQuery}
+                      onChange={(e) => setMedSearchQuery(e.target.value)}
+                    />
+                    <button type="button" className="action-btn complete" onClick={fetchOPDTokens}>
+                      ↻ Refresh
+                    </button>
+                  </div>
+                </div>
+
+                {medMsg && (
+                  <div className="alert-banner success-alert" role="status" aria-live="polite">
+                    ✅ {medMsg}
+                  </div>
+                )}
+                {medError && (
+                  <div className="alert-banner" role="alert" style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", marginBottom: "14px", padding: "12px 16px", borderRadius: "8px" }}>
+                    ⚠️ {medError}
+                  </div>
+                )}
+
+                <form
+                  className="prescription-form"
+                  style={{ marginBottom: "24px", maxWidth: "920px" }}
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    setMedError("");
+                    setMedMsg("");
+                    if (!newMedName.trim()) {
+                      setMedError("Please enter medicine name.");
+                      return;
+                    }
+                    try {
+                      const created = await crmService.createMedicine({
+                        name: newMedName.trim(),
+                        category: newMedCat.trim() || "General",
+                        stock_qty: Math.max(0, parseInt(newMedQty, 10) || 0),
+                        unit_price: Math.max(0, parseFloat(newMedPrice) || 0),
+                        expiry_date: newMedExpiry,
+                        supplier: newMedSupplier.trim(),
+                      });
+                      setMedicinesList((prev) => [...prev, created]);
+                      setNewMedName("");
+                      setMedMsg(`${created.name} added to pharmacy stock!`);
+                      setTimeout(() => setMedMsg(""), 2500);
+                    } catch (err) {
+                      setMedError(getApiErrorMessage(err));
+                    }
+                  }}
+                >
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label>Medicine Name</label>
+                      <input type="text" placeholder="e.g. Ibuprofen 400mg" value={newMedName} onChange={(e) => setNewMedName(e.target.value)} required />
+                    </div>
+                    <div className="form-group">
+                      <label>Category</label>
+                      <input type="text" value={newMedCat} onChange={(e) => setNewMedCat(e.target.value)} />
+                    </div>
+                    <div className="form-group">
+                      <label>Stock Qty</label>
+                      <input type="number" min="0" value={newMedQty} onChange={(e) => setNewMedQty(e.target.value)} />
+                    </div>
+                    <div className="form-group">
+                      <label>Unit Price (₹)</label>
+                      <input type="number" min="0" step="0.5" value={newMedPrice} onChange={(e) => setNewMedPrice(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="form-row">
+                    <div className="form-group">
+                      <label>Expiry Date</label>
+                      <input type="date" value={newMedExpiry} onChange={(e) => setNewMedExpiry(e.target.value)} />
+                    </div>
+                    <div className="form-group">
+                      <label>Supplier</label>
+                      <input type="text" value={newMedSupplier} onChange={(e) => setNewMedSupplier(e.target.value)} />
+                    </div>
+                  </div>
+                  <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }}>
+                    + Add Medicine
+                  </button>
+                </form>
+
+                <div className="table-responsive">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Medicine</th>
+                        <th>Category</th>
+                        <th>Current Stock</th>
+                        <th>Unit Price</th>
+                        <th>Expiry</th>
+                        <th>Supplier</th>
+                        <th>Actions</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredMeds.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="empty-state">No medicines found.</td>
+                        </tr>
+                      ) : (
+                        filteredMeds.map((m) => (
+                          <tr key={m.ID || m.name}>
+                            <td><strong>{m.name}</strong></td>
+                            <td>{m.category}</td>
+                            <td>
+                              <span className={`status-tag ${m.stock_qty <= 0 ? "cancelled" : m.stock_qty < 15 ? "pending" : "completed"}`}>
+                                {m.stock_qty} units {m.stock_qty <= 0 ? "(Out)" : m.stock_qty < 15 ? "(Low)" : ""}
+                              </span>
+                            </td>
+                            <td><strong>₹{m.unit_price}</strong></td>
+                            <td>{m.expiry_date}</td>
+                            <td>{m.supplier}</td>
+                            <td>
+                              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="action-btn complete"
+                                  onClick={() => {
+                                    setEditingMedicine(m);
+                                    setEditMedName(m.name);
+                                    setEditMedCat(m.category);
+                                    setEditMedQty(String(m.stock_qty));
+                                    setEditMedPrice(String(m.unit_price));
+                                    setEditMedExpiry(m.expiry_date);
+                                    setEditMedSupplier(m.supplier);
+                                  }}
+                                >
+                                  ✏️ Edit
+                                </button>
+                                <button
+                                  type="button"
+                                  className="action-btn start"
+                                  onClick={async () => {
+                                    if (!m.ID) return;
+                                    setMedError("");
+                                    try {
+                                      const updated = await crmService.updateMedicineStock(m.ID, m.stock_qty + 25);
+                                      setMedicinesList((prev) => prev.map((x) => (x.ID === m.ID ? updated : x)));
+                                      setMedMsg(`${m.name} restocked (+25 units).`);
+                                      setTimeout(() => setMedMsg(""), 2000);
+                                    } catch (err) {
+                                      setMedError(getApiErrorMessage(err));
+                                    }
+                                  }}
+                                >
+                                  +25 Restock
+                                </button>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
+            );
+          })()}
 
           {/* Tab 3: Doctor Duty Roster */}
           {activeTab === "doctors" && (
@@ -1085,6 +1691,116 @@ export const ReceptionistDashboard: React.FC = () => {
           )}
         </main>
       </div>
+
+      {/* Edit Medicine Modal (Receptionist) */}
+      {editingMedicine && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={() => !isSavingMedEdit && setEditingMedicine(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-color)",
+              borderRadius: "14px",
+              padding: "24px",
+              width: "100%",
+              maxWidth: "520px",
+              boxShadow: "0 20px 45px rgba(15, 23, 42, 0.22)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <h3 style={{ margin: 0 }}>✏️ Edit Medicine ({editingMedicine.name})</h3>
+              <button
+                type="button"
+                onClick={() => setEditingMedicine(null)}
+                disabled={isSavingMedEdit}
+                style={{ background: "transparent", border: "none", fontSize: "18px", cursor: "pointer", color: "var(--text-muted)" }}
+              >
+                ✕
+              </button>
+            </div>
+            <form
+              className="prescription-form"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (!editingMedicine.ID || !editMedName.trim()) return;
+                setIsSavingMedEdit(true);
+                setMedError("");
+                try {
+                  const updated = await crmService.updateMedicine(editingMedicine.ID, {
+                    name: editMedName.trim(),
+                    category: editMedCat.trim(),
+                    stock_qty: Math.max(0, parseInt(editMedQty, 10) || 0),
+                    unit_price: Math.max(0, parseFloat(editMedPrice) || 0),
+                    expiry_date: editMedExpiry,
+                    supplier: editMedSupplier.trim(),
+                  });
+                  setMedicinesList((prev) =>
+                    prev.map((x) => (x.ID === editingMedicine.ID ? updated : x))
+                  );
+                  setMedMsg(`${updated.name} updated!`);
+                  setTimeout(() => setMedMsg(""), 2500);
+                  setEditingMedicine(null);
+                } catch (err) {
+                  setMedError(getApiErrorMessage(err));
+                } finally {
+                  setIsSavingMedEdit(false);
+                }
+              }}
+            >
+              <div className="form-group">
+                <label>Medicine Name</label>
+                <input type="text" value={editMedName} onChange={(e) => setEditMedName(e.target.value)} required />
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Category</label>
+                  <input type="text" value={editMedCat} onChange={(e) => setEditMedCat(e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label>Stock Qty</label>
+                  <input type="number" min="0" value={editMedQty} onChange={(e) => setEditMedQty(e.target.value)} required />
+                </div>
+                <div className="form-group">
+                  <label>Unit Price (₹)</label>
+                  <input type="number" min="0" step="0.5" value={editMedPrice} onChange={(e) => setEditMedPrice(e.target.value)} required />
+                </div>
+              </div>
+              <div className="form-row">
+                <div className="form-group">
+                  <label>Expiry Date</label>
+                  <input type="date" value={editMedExpiry} onChange={(e) => setEditMedExpiry(e.target.value)} />
+                </div>
+                <div className="form-group">
+                  <label>Supplier</label>
+                  <input type="text" value={editMedSupplier} onChange={(e) => setEditMedSupplier(e.target.value)} />
+                </div>
+              </div>
+              <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end" }}>
+                <button type="button" className="action-btn" onClick={() => setEditingMedicine(null)} disabled={isSavingMedEdit}>
+                  Cancel
+                </button>
+                <button type="submit" className="submit-presc-btn" disabled={isSavingMedEdit}>
+                  {isSavingMedEdit ? "Saving..." : "Save Changes"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

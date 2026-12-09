@@ -450,8 +450,18 @@
   padding: 30px;
 }
 
+.rx-item-row {
+  display: grid;
+  grid-template-columns: 2fr 1fr 1.3fr 1fr 1.3fr auto;
+  gap: 8px;
+  align-items: center;
+}
+
 /* RESPONSIVE BREAKPOINTS */
 @media (max-width: 900px) {
+  .rx-item-row {
+    grid-template-columns: 1fr 1fr;
+  }
   .dashboard-header {
     flex-direction: column;
     gap: 15px;

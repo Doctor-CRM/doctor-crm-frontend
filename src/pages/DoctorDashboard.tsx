@@ -2,7 +2,14 @@ import React, { useState, useEffect, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
 import { adminService } from "../service/adminService";
-import { crmService, type PatientCaseRecord, type PatientVitalRecord } from "../service/crmService";
+import {
+  crmService,
+  type BedRequestRecord,
+  type MedicineSearchResult,
+  type PatientCaseRecord,
+  type PatientVitalRecord,
+  type PrescriptionLineItem,
+} from "../service/crmService";
 import { getApiErrorMessage } from "../service/api";
 import { getEffectiveUsername } from "../utils/roleUtils";
 import "./DoctorDashboard.css";
@@ -12,6 +19,7 @@ import type { PatientProfile } from "../types/admin";
 
 interface Appointment {
   id: string;
+  patientUsername?: string;
   patientName: string;
   age: number;
   gender: string;
@@ -34,7 +42,7 @@ export const DoctorDashboard: React.FC = () => {
   const navigate = useNavigate();
   const { user, logout } = useAuthStore();
   const effectiveUsername = getEffectiveUsername(user);
-  const [activeTab, setActiveTab] = useState<"appointments" | "prescription" | "vitals" | "patients" | "profile">("appointments");
+  const [activeTab, setActiveTab] = useState<"appointments" | "prescription" | "vitals" | "patients" | "medicines" | "profile">("appointments");
   const [isAvailable, setIsAvailable] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState<string>("");
 
@@ -47,6 +55,22 @@ export const DoctorDashboard: React.FC = () => {
   const [prescriptionsList, setPrescriptionsList] = useState<PrescriptionRecord[]>([]);
   const [vitalsList, setVitalsList] = useState<PatientVitalRecord[]>([]);
   const [casesList, setCasesList] = useState<PatientCaseRecord[]>([]);
+  const [bedRequests, setBedRequests] = useState<BedRequestRecord[]>([]);
+
+  // Bed Request Modal State (Doctor -> Reception approval)
+  const [bedModalPatient, setBedModalPatient] = useState<{ name: string; username?: string } | null>(null);
+  const [bedWard, setBedWard] = useState("General Ward A");
+  const [bedPriority, setBedPriority] = useState<"Normal" | "Urgent" | "Critical">("Normal");
+  const [bedReason, setBedReason] = useState("");
+  const [isSubmittingBedReq, setIsSubmittingBedReq] = useState(false);
+  const [bedReqNotice, setBedReqNotice] = useState("");
+  const [bedReqError, setBedReqError] = useState("");
+
+  // Doctor Medicine Stock Search State (GET /api/v1/medicines/search?q=...)
+  const [medSearchQuery, setMedSearchQuery] = useState("");
+  const [medSearchResults, setMedSearchResults] = useState<MedicineSearchResult[]>([]);
+  const [isSearchingMeds, setIsSearchingMeds] = useState(false);
+  const [medSearchError, setMedSearchError] = useState("");
 
   // Vitals & Case Form State
   const [clinicalPatientUserId, setClinicalPatientUserId] = useState("");
@@ -68,11 +92,19 @@ export const DoctorDashboard: React.FC = () => {
   const [docProfileMsg, setDocProfileMsg] = useState("");
 
   // Prescription Form State
+  const [prescPatientUserId, setPrescPatientUserId] = useState("");
   const [prescPatient, setPrescPatient] = useState("");
-  const [prescMedicine, setPrescMedicine] = useState("");
-  const [prescDosage, setPrescDosage] = useState("");
+  const [prescComplaints, setPrescComplaints] = useState("");
+  const [prescDiagnosis, setPrescDiagnosis] = useState("");
+  const [prescLabTests, setPrescLabTests] = useState("");
+  const [prescFollowUp, setPrescFollowUp] = useState("");
+  const [prescItems, setPrescItems] = useState<PrescriptionLineItem[]>([
+    { medicine: "", dosage: "1 Tab", frequency: "Twice daily (BD)", duration: "5 Days", instructions: "After meals" },
+  ]);
   const [prescNotes, setPrescNotes] = useState("");
   const [prescSuccessMsg, setPrescSuccessMsg] = useState("");
+  const [prescErrorMsg, setPrescErrorMsg] = useState("");
+  const [isSavingPresc, setIsSavingPresc] = useState(false);
 
   const fetchPatients = useCallback(async () => {
     setIsLoadingPatients(true);
@@ -86,18 +118,23 @@ export const DoctorDashboard: React.FC = () => {
     }
   }, []);
 
+  const userId = user?.id;
+  const userName = user?.name;
+
   const fetchDoctorWorkspace = useCallback(async () => {
     try {
-      const [aptData, rxData, vitalsData, casesData] = await Promise.all([
-        crmService.getAppointments(user?.name ? { doctor_name: user.name } : undefined),
+      const [aptData, rxData, vitalsData, casesData, bedReqData] = await Promise.all([
+        crmService.getAppointments(userName ? { doctor_name: userName } : undefined),
         crmService.getPrescriptions(effectiveUsername ? { doctor_username: effectiveUsername } : undefined),
         crmService.getVitals(),
         crmService.getCases(),
+        crmService.getBedRequests().catch(() => []),
       ]);
 
       setAppointments(
         aptData.map((a) => ({
           id: a.ref_id,
+          patientUsername: a.patient_username,
           patientName: a.patient_name || a.patient_username || "Patient",
           age: 0,
           gender: "N/A",
@@ -124,12 +161,13 @@ export const DoctorDashboard: React.FC = () => {
 
       setVitalsList(vitalsData || []);
       setCasesList(casesData || []);
+      setBedRequests(bedReqData || []);
 
-      if (user?.id) {
-        const myProf = await adminService.getDoctorData(user.id).catch(() => []);
+      if (userId) {
+        const myProf = await adminService.getDoctorData(userId).catch(() => []);
         if (myProf && myProf.length > 0) {
           const p = myProf[0];
-          setDocName(p.doctor_name || user.name || effectiveUsername || "");
+          setDocName(p.doctor_name || userName || effectiveUsername || "");
           setDocType(p.doctor_type || "general_physician");
           setDocExp(String(p.experience_years ?? 0));
           setDocFee(String(p.consultation_fee ?? 500));
@@ -140,7 +178,62 @@ export const DoctorDashboard: React.FC = () => {
     } catch (err) {
       console.warn("Failed to fetch doctor appointments/prescriptions:", getApiErrorMessage(err));
     }
-  }, [user?.name, user?.id, effectiveUsername]);
+  }, [userName, userId, effectiveUsername]);
+
+  const getPatientBedRequest = (patientName: string): BedRequestRecord | undefined =>
+    bedRequests.find(
+      (r) =>
+        r.patient_name.trim().toLowerCase() === patientName.trim().toLowerCase() &&
+        r.status !== "Rejected"
+    );
+
+  const openBedRequestModal = (name: string, username?: string) => {
+    setBedReqError("");
+    setBedWard("General Ward A");
+    setBedPriority("Normal");
+    setBedReason("");
+    setBedModalPatient({ name, username });
+  };
+
+  const handleSubmitBedRequest = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!bedModalPatient) return;
+    setBedReqError("");
+    setIsSubmittingBedReq(true);
+    try {
+      const created = await crmService.createBedRequest({
+        patient_name: bedModalPatient.name,
+        patient_username: bedModalPatient.username,
+        requested_by_doctor: docName.trim() || user?.name || effectiveUsername || "Doctor",
+        preferred_ward: bedWard,
+        priority: bedPriority,
+        reason: bedReason.trim(),
+      });
+      setBedRequests((prev) => [created, ...prev]);
+      setBedModalPatient(null);
+      setBedReqNotice(
+        `Bed allocation request ${created.request_id} sent to Reception for ${created.patient_name}!`
+      );
+      setTimeout(() => setBedReqNotice(""), 3200);
+    } catch (err) {
+      setBedReqError(getApiErrorMessage(err));
+    } finally {
+      setIsSubmittingBedReq(false);
+    }
+  };
+
+  const handleSearchMedicines = useCallback(async (queryText: string) => {
+    setIsSearchingMeds(true);
+    setMedSearchError("");
+    try {
+      const results = await crmService.searchMedicines(queryText);
+      setMedSearchResults(results || []);
+    } catch (err) {
+      setMedSearchError(getApiErrorMessage(err));
+    } finally {
+      setIsSearchingMeds(false);
+    }
+  }, []);
 
   const handleSaveMyDoctorProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -224,8 +317,11 @@ export const DoctorDashboard: React.FC = () => {
   };
 
   useEffect(() => {
-    fetchPatients();
-    fetchDoctorWorkspace();
+    const timer = window.setTimeout(() => {
+      void fetchPatients();
+      void fetchDoctorWorkspace();
+    }, 0);
+    return () => window.clearTimeout(timer);
   }, [fetchPatients, fetchDoctorWorkspace]);
 
   const handleLogout = () => {
@@ -266,16 +362,43 @@ export const DoctorDashboard: React.FC = () => {
 
   const handleSavePrescription = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!prescPatient || !prescMedicine) return;
+    setPrescErrorMsg("");
+    setPrescSuccessMsg("");
 
+    const cleanItems = prescItems
+      .map((it) => ({ ...it, medicine: it.medicine.trim() }))
+      .filter((it) => it.medicine.length > 0);
+    if (!prescPatient.trim() || cleanItems.length === 0) {
+      setPrescErrorMsg("Please enter patient name and at least one medicine.");
+      return;
+    }
+
+    const matchedPatient =
+      patientsList.find((p) => String(p.user_id) === prescPatientUserId) ||
+      patientsList.find((p) => p.patient_name.toLowerCase() === prescPatient.trim().toLowerCase());
+    const latestVital = matchedPatient
+      ? vitalsList.find((v) => Number(v.user_id) === Number(matchedPatient.user_id))
+      : undefined;
+    const vitalsSummary = latestVital
+      ? `BP ${latestVital.blood_pressure} | HR ${latestVital.heart_rate} bpm | Temp ${latestVital.body_temperature} F | SpO2 ${latestVital.spo2}%`
+      : undefined;
+
+    setIsSavingPresc(true);
     try {
       const saved = await crmService.createPrescription({
-        patient_name: prescPatient,
+        patient_name: prescPatient.trim(),
+        patient_age: matchedPatient?.age || undefined,
+        patient_gender: matchedPatient?.gender !== "N/A" ? matchedPatient?.gender : undefined,
         doctor_username: effectiveUsername || undefined,
-        doctor_name: user?.name || effectiveUsername || "Doctor",
-        medicines: prescMedicine,
-        dosage: prescDosage || "As directed",
-        notes: prescNotes || "Take after meals",
+        doctor_name: docName.trim() || user?.name || effectiveUsername || "Doctor",
+        doctor_speciality: docType || undefined,
+        chief_complaints: prescComplaints.trim() || undefined,
+        diagnosis: prescDiagnosis.trim() || undefined,
+        lab_tests: prescLabTests.trim() || undefined,
+        vitals_summary: vitalsSummary,
+        items: cleanItems,
+        notes: prescNotes.trim() || "Take prescribed medicines after meals.",
+        follow_up_date: prescFollowUp || undefined,
       });
 
       const newPresc: PrescriptionRecord = {
@@ -288,18 +411,38 @@ export const DoctorDashboard: React.FC = () => {
       };
 
       setPrescriptionsList((prev) => [newPresc, ...prev]);
-      setPrescSuccessMsg(`Prescription ${saved.rx_id} saved for ${prescPatient}!`);
+      setPrescSuccessMsg(`Prescription ${saved.rx_id} saved for ${saved.patient_name}!`);
+      setPrescPatientUserId("");
+      setPrescPatient("");
+      setPrescComplaints("");
+      setPrescDiagnosis("");
+      setPrescLabTests("");
+      setPrescFollowUp("");
+      setPrescItems([
+        { medicine: "", dosage: "1 Tab", frequency: "Twice daily (BD)", duration: "5 Days", instructions: "After meals" },
+      ]);
+      setPrescNotes("");
 
       setTimeout(() => {
         setPrescSuccessMsg("");
-        setPrescPatient("");
-        setPrescMedicine("");
-        setPrescDosage("");
-        setPrescNotes("");
-        setActiveTab("appointments");
-      }, 1500);
+      }, 2500);
     } catch (err) {
-      setPrescSuccessMsg(`Error: ${getApiErrorMessage(err)}`);
+      setPrescErrorMsg(getApiErrorMessage(err));
+    } finally {
+      setIsSavingPresc(false);
+    }
+  };
+
+  const handlePrescriptionPdfAction = async (rxId: string, mode: "download" | "print") => {
+    setPrescErrorMsg("");
+    try {
+      if (mode === "download") {
+        await crmService.downloadPrescriptionPDF(rxId);
+      } else {
+        await crmService.printPrescriptionPDF(rxId);
+      }
+    } catch (err) {
+      setPrescErrorMsg(getApiErrorMessage(err));
     }
   };
 
@@ -379,6 +522,15 @@ export const DoctorDashboard: React.FC = () => {
               📁 Patient Directory ({patientsList.length})
             </button>
             <button
+              className={`menu-item ${activeTab === "medicines" ? "active" : ""}`}
+              onClick={() => {
+                setActiveTab("medicines");
+                handleSearchMedicines(medSearchQuery);
+              }}
+            >
+              💊 Medicine Stock
+            </button>
+            <button
               className={`menu-item ${activeTab === "profile" ? "active" : ""}`}
               onClick={() => setActiveTab("profile")}
             >
@@ -443,6 +595,11 @@ export const DoctorDashboard: React.FC = () => {
           </div>
 
           {/* Top Metrics Cards */}
+          {bedReqNotice && (
+            <div className="alert-banner success-alert" role="status" aria-live="polite">
+              🛏️ {bedReqNotice}
+            </div>
+          )}
           <div className="stats-grid">
             <div className="stat-card blue">
               <div className="stat-icon">🧑‍🤝‍🧑</div>
@@ -554,6 +711,33 @@ export const DoctorDashboard: React.FC = () => {
                               >
                                 Prescribe
                               </button>
+                              {(() => {
+                                const bedReq = getPatientBedRequest(apt.patientName);
+                                if (bedReq?.status === "Approved") {
+                                  return (
+                                    <span className="status-tag completed" style={{ fontSize: "12px" }}>
+                                      🛏️ {bedReq.assigned_bed_number}
+                                    </span>
+                                  );
+                                }
+                                if (bedReq?.status === "Pending") {
+                                  return (
+                                    <span className="status-tag waiting" style={{ fontSize: "12px" }}>
+                                      ⏳ Bed Req
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ background: "#ede9fe", color: "#5b21b6", border: "1px solid #ddd6fe" }}
+                                    onClick={() => openBedRequestModal(apt.patientName, apt.patientUsername)}
+                                  >
+                                    🛏️ Assign Bed
+                                  </button>
+                                );
+                              })()}
                             </div>
                           </td>
                         </tr>
@@ -576,58 +760,274 @@ export const DoctorDashboard: React.FC = () => {
               </div>
 
               {prescSuccessMsg && (
-                <div className="alert-banner success-alert">
+                <div className="alert-banner success-alert" role="status" aria-live="polite">
                   ✅ {prescSuccessMsg}
                 </div>
               )}
 
-              <form onSubmit={handleSavePrescription} className="prescription-form">
-                <div className="form-group">
-                  <label>Select or Enter Patient Name</label>
-                  <input
-                    type="text"
-                    placeholder="e.g. Rohan Verma"
-                    value={prescPatient}
-                    onChange={(e) => setPrescPatient(e.target.value)}
-                    required
-                  />
+              {prescErrorMsg && (
+                <div className="alert-banner" role="alert" style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", marginBottom: "14px", padding: "12px 16px", borderRadius: "8px" }}>
+                  ⚠️ {prescErrorMsg}
+                </div>
+              )}
+
+              <form onSubmit={handleSavePrescription} className="prescription-form" style={{ maxWidth: "920px" }}>
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="presc-pat-select">Select Registered Patient (Optional)</label>
+                    <select
+                      id="presc-pat-select"
+                      value={prescPatientUserId}
+                      onChange={(e) => {
+                        setPrescPatientUserId(e.target.value);
+                        const matched = patientsList.find((p) => String(p.user_id) === e.target.value);
+                        if (matched) setPrescPatient(matched.patient_name);
+                      }}
+                    >
+                      <option value="">Walk-in / Custom Patient</option>
+                      {patientsList.map((p) => (
+                        <option key={p.id} value={String(p.user_id)}>
+                          {p.patient_name} ({p.age ? `${p.age}y ` : ""}{p.gender})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="presc-pat-name">Patient Full Name</label>
+                    <input
+                      id="presc-pat-name"
+                      type="text"
+                      placeholder="e.g. Rohan Verma"
+                      value={prescPatient}
+                      onChange={(e) => setPrescPatient(e.target.value)}
+                      required
+                    />
+                  </div>
                 </div>
 
                 <div className="form-row">
                   <div className="form-group">
-                    <label>Medicine Name & Strength</label>
+                    <label htmlFor="presc-complaints">Chief Complaints / Symptoms</label>
                     <input
+                      id="presc-complaints"
                       type="text"
-                      placeholder="e.g. Paracetamol 650mg, Amoxicillin 500mg"
-                      value={prescMedicine}
-                      onChange={(e) => setPrescMedicine(e.target.value)}
-                      required
+                      placeholder="e.g. Fever since 2 days, dry cough, headache"
+                      value={prescComplaints}
+                      onChange={(e) => setPrescComplaints(e.target.value)}
                     />
                   </div>
 
                   <div className="form-group">
-                    <label>Dosage & Frequency</label>
+                    <label htmlFor="presc-diagnosis">Provisional Diagnosis</label>
                     <input
+                      id="presc-diagnosis"
                       type="text"
-                      placeholder="e.g. 1 Tablet twice daily after meals (5 Days)"
-                      value={prescDosage}
-                      onChange={(e) => setPrescDosage(e.target.value)}
+                      placeholder="e.g. Acute Viral Fever, Upper Respiratory Tract Infection"
+                      value={prescDiagnosis}
+                      onChange={(e) => setPrescDiagnosis(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="form-row">
+                  <div className="form-group">
+                    <label htmlFor="presc-labs">Investigations / Lab Tests Advised (Optional)</label>
+                    <input
+                      id="presc-labs"
+                      type="text"
+                      placeholder="e.g. CBC, Blood Sugar Fasting, Chest X-Ray"
+                      value={prescLabTests}
+                      onChange={(e) => setPrescLabTests(e.target.value)}
+                    />
+                  </div>
+
+                  <div className="form-group">
+                    <label htmlFor="presc-followup">Follow-Up Date (Optional)</label>
+                    <input
+                      id="presc-followup"
+                      type="date"
+                      value={prescFollowUp}
+                      onChange={(e) => setPrescFollowUp(e.target.value)}
                     />
                   </div>
                 </div>
 
                 <div className="form-group">
-                  <label>Clinical Notes / Advice</label>
+                  <div
+                    style={{
+                      background: "var(--bg-subtle)",
+                      border: "1px solid var(--border-color)",
+                      borderRadius: "10px",
+                      padding: "12px 14px",
+                      marginBottom: "14px",
+                    }}
+                  >
+                    <label htmlFor="rx-med-stock-search" style={{ marginBottom: "6px" }}>
+                      🔍 Check Live Pharmacy Stock Before Prescribing
+                    </label>
+                    <div style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}>
+                      <input
+                        id="rx-med-stock-search"
+                        type="search"
+                        placeholder="Search medicine name (e.g. Paracetamol, Amoxicillin)..."
+                        value={medSearchQuery}
+                        onChange={(e) => setMedSearchQuery(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            handleSearchMedicines(medSearchQuery);
+                          }
+                        }}
+                        style={{ flex: 1, minWidth: "220px" }}
+                      />
+                      <button
+                        type="button"
+                        className="action-btn start"
+                        onClick={() => handleSearchMedicines(medSearchQuery)}
+                        disabled={isSearchingMeds}
+                      >
+                        {isSearchingMeds ? "Checking..." : "Check Stock"}
+                      </button>
+                    </div>
+                    {medSearchResults.length > 0 && (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginTop: "10px" }}>
+                        {medSearchResults.slice(0, 6).map((m) => (
+                          <button
+                            key={m.ID || m.name}
+                            type="button"
+                            className="action-btn"
+                            style={{
+                              background: m.stock_qty > 0 ? "var(--bg-card)" : "var(--danger-bg)",
+                              color: m.stock_qty > 0 ? "var(--text-primary)" : "var(--danger-text)",
+                              border: "1px solid var(--border-input)",
+                            }}
+                            onClick={() => {
+                              setPrescItems((prev) => {
+                                const emptyIdx = prev.findIndex((r) => !r.medicine.trim());
+                                const nextRow: PrescriptionLineItem = {
+                                  medicine: m.name,
+                                  dosage: "1 Tab",
+                                  frequency: "Twice daily (BD)",
+                                  duration: "5 Days",
+                                  instructions: "After meals",
+                                };
+                                if (emptyIdx >= 0) {
+                                  return prev.map((r, i) => (i === emptyIdx ? nextRow : r));
+                                }
+                                return [...prev, nextRow];
+                              });
+                            }}
+                          >
+                            + {m.name} — <strong>{m.stock_qty} units</strong> ({m.stock_status})
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "8px" }}>
+                    <label style={{ margin: 0 }}>Rx Prescribed Medicines</label>
+                    <button
+                      type="button"
+                      className="action-btn start"
+                      onClick={() =>
+                        setPrescItems((prev) => [
+                          ...prev,
+                          { medicine: "", dosage: "1 Tab", frequency: "Twice daily (BD)", duration: "5 Days", instructions: "After meals" },
+                        ])
+                      }
+                    >
+                      + Add Medicine
+                    </button>
+                  </div>
+
+                  <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+                    {prescItems.map((item, idx) => (
+                      <div key={idx} className="rx-item-row">
+                        <input
+                          type="text"
+                          placeholder="Medicine (e.g. Paracetamol 650mg)"
+                          value={item.medicine}
+                          onChange={(e) =>
+                            setPrescItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, medicine: e.target.value } : row))
+                            )
+                          }
+                          required={idx === 0}
+                        />
+                        <input
+                          type="text"
+                          placeholder="Dosage (1 Tab)"
+                          value={item.dosage}
+                          onChange={(e) =>
+                            setPrescItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, dosage: e.target.value } : row))
+                            )
+                          }
+                        />
+                        <select
+                          value={item.frequency}
+                          onChange={(e) =>
+                            setPrescItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, frequency: e.target.value } : row))
+                            )
+                          }
+                        >
+                          <option value="Once daily (OD)">Once daily (OD)</option>
+                          <option value="Twice daily (BD)">Twice daily (BD)</option>
+                          <option value="Thrice daily (TDS)">Thrice daily (TDS)</option>
+                          <option value="At bedtime (HS)">At bedtime (HS)</option>
+                          <option value="SOS (As needed)">SOS (As needed)</option>
+                        </select>
+                        <input
+                          type="text"
+                          placeholder="Duration (5 Days)"
+                          value={item.duration}
+                          onChange={(e) =>
+                            setPrescItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, duration: e.target.value } : row))
+                            )
+                          }
+                        />
+                        <input
+                          type="text"
+                          placeholder="Instructions"
+                          value={item.instructions}
+                          onChange={(e) =>
+                            setPrescItems((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, instructions: e.target.value } : row))
+                            )
+                          }
+                        />
+                        {prescItems.length > 1 && (
+                          <button
+                            type="button"
+                            className="action-btn"
+                            style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)" }}
+                            onClick={() => setPrescItems((prev) => prev.filter((_, i) => i !== idx))}
+                          >
+                            ✕
+                          </button>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="form-group">
+                  <label htmlFor="presc-notes">Clinical Notes / Advice</label>
                   <textarea
+                    id="presc-notes"
                     rows={3}
-                    placeholder="e.g. Drink plenty of water. Rest for 3 days. Follow up next week."
+                    placeholder="e.g. Drink plenty of warm water. Rest for 3 days. Avoid cold beverages."
                     value={prescNotes}
                     onChange={(e) => setPrescNotes(e.target.value)}
                   />
                 </div>
 
-                <button type="submit" className="submit-presc-btn">
-                  Issue Prescription
+                <button type="submit" className="submit-presc-btn" style={{ alignSelf: "flex-start" }} disabled={isSavingPresc}>
+                  {isSavingPresc ? "Saving Prescription..." : "Issue Hospital Prescription"}
                 </button>
               </form>
 
@@ -635,9 +1035,6 @@ export const DoctorDashboard: React.FC = () => {
                 <div style={{ marginTop: "30px" }}>
                   <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "10px" }}>
                     <h4 style={{ margin: 0 }}>Issued Prescriptions History ({prescriptionsList.length})</h4>
-                    <button type="button" className="action-btn complete" onClick={() => window.print()}>
-                      🖨️ Print Rx
-                    </button>
                   </div>
                   <div className="table-responsive">
                     <table className="data-table">
@@ -648,6 +1045,7 @@ export const DoctorDashboard: React.FC = () => {
                           <th>Medicines</th>
                           <th>Dosage</th>
                           <th>Date</th>
+                          <th>Action</th>
                         </tr>
                       </thead>
                       <tbody>
@@ -658,6 +1056,24 @@ export const DoctorDashboard: React.FC = () => {
                             <td>{rx.medicine}</td>
                             <td>{rx.dosage}</td>
                             <td>{rx.date}</td>
+                            <td>
+                              <div style={{ display: "flex", gap: "6px", flexWrap: "wrap" }}>
+                                <button
+                                  type="button"
+                                  className="action-btn start"
+                                  onClick={() => handlePrescriptionPdfAction(rx.id, "download")}
+                                >
+                                  ⬇ PDF
+                                </button>
+                                <button
+                                  type="button"
+                                  className="action-btn complete"
+                                  onClick={() => handlePrescriptionPdfAction(rx.id, "print")}
+                                >
+                                  🖨️ Print A4
+                                </button>
+                              </div>
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -912,6 +1328,114 @@ export const DoctorDashboard: React.FC = () => {
             </section>
           )}
 
+          {/* Tab: Medicine Stock Search (GET /api/v1/medicines/search) */}
+          {activeTab === "medicines" && (
+            <section className="dashboard-section">
+              <div className="section-header">
+                <div>
+                  <h3>Pharmacy Medicine Stock Lookup</h3>
+                  <div className="tab-account-badge">
+                    💊 Search Medicine for Current Stock • Doctor: <strong>@{effectiveUsername || "doctor"}</strong>
+                  </div>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    handleSearchMedicines(medSearchQuery);
+                  }}
+                  style={{ display: "flex", gap: "8px", flexWrap: "wrap" }}
+                >
+                  <input
+                    type="search"
+                    className="table-search-input"
+                    placeholder="Search medicine name or category..."
+                    value={medSearchQuery}
+                    onChange={(e) => setMedSearchQuery(e.target.value)}
+                  />
+                  <button type="submit" className="action-btn start" disabled={isSearchingMeds}>
+                    {isSearchingMeds ? "Searching..." : "🔍 Search Stock"}
+                  </button>
+                </form>
+              </div>
+
+              {medSearchError && (
+                <div className="alert-banner" role="alert" style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", marginBottom: "14px", padding: "12px 16px", borderRadius: "8px" }}>
+                  ⚠️ {medSearchError}
+                </div>
+              )}
+
+              <div className="table-responsive">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Medicine Name</th>
+                      <th>Category</th>
+                      <th>Current Stock</th>
+                      <th>Stock Status</th>
+                      <th>Unit Price</th>
+                      <th>Expiry Date</th>
+                      <th>Action</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {isSearchingMeds ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">Checking pharmacy stock...</td>
+                      </tr>
+                    ) : medSearchResults.length === 0 ? (
+                      <tr>
+                        <td colSpan={7} className="empty-state">
+                          No matching medicines found. Try searching another name.
+                        </td>
+                      </tr>
+                    ) : (
+                      medSearchResults.map((m) => (
+                        <tr key={m.ID || m.name}>
+                          <td><strong>{m.name}</strong></td>
+                          <td>{m.category}</td>
+                          <td><strong>{m.stock_qty} units</strong></td>
+                          <td>
+                            <span className={`status-tag ${m.stock_qty <= 0 ? "cancelled" : m.stock_qty < 15 ? "pending" : "completed"}`}>
+                              {m.stock_status}
+                            </span>
+                          </td>
+                          <td>₹{m.unit_price}</td>
+                          <td>{m.expiry_date || "—"}</td>
+                          <td>
+                            <button
+                              type="button"
+                              className="action-btn presc"
+                              disabled={m.stock_qty <= 0}
+                              onClick={() => {
+                                setPrescItems((prev) => {
+                                  const emptyIdx = prev.findIndex((r) => !r.medicine.trim());
+                                  const nextRow: PrescriptionLineItem = {
+                                    medicine: m.name,
+                                    dosage: "1 Tab",
+                                    frequency: "Twice daily (BD)",
+                                    duration: "5 Days",
+                                    instructions: "After meals",
+                                  };
+                                  if (emptyIdx >= 0) {
+                                    return prev.map((r, i) => (i === emptyIdx ? nextRow : r));
+                                  }
+                                  return [...prev, nextRow];
+                                });
+                                setActiveTab("prescription");
+                              }}
+                            >
+                              + Add to Rx
+                            </button>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+          )}
+
           {/* Tab 3: Patient Directory */}
           {activeTab === "patients" && (
             <section className="dashboard-section">
@@ -937,30 +1461,54 @@ export const DoctorDashboard: React.FC = () => {
                         <th>Contact Number</th>
                         <th>Blood Group</th>
                         <th>Address</th>
+                        <th>Bed Status / Action</th>
                       </tr>
                     </thead>
                     <tbody>
                       {patientsList.length === 0 ? (
                         <tr>
-                          <td colSpan={6} className="empty-state">
+                          <td colSpan={7} className="empty-state">
                             No patient records found in Database.
                           </td>
                         </tr>
                       ) : (
-                        patientsList.map((p) => (
-                          <tr key={p.id}>
-                            <td><strong>#PAT-{p.id}</strong></td>
-                            <td><strong>{p.patient_name}</strong></td>
-                            <td>{p.age} Yrs / {p.gender}</td>
-                            <td><code>{p.contact_number}</code></td>
-                            <td>
-                              <span className="pill-tag role-patient">
-                                {p.blood_group}
-                              </span>
-                            </td>
-                            <td>{p.address}</td>
-                          </tr>
-                        ))
+                        patientsList.map((p) => {
+                          const bedReq = getPatientBedRequest(p.patient_name);
+                          return (
+                            <tr key={p.id}>
+                              <td><strong>#PAT-{p.id}</strong></td>
+                              <td><strong>{p.patient_name}</strong></td>
+                              <td>{p.age} Yrs / {p.gender}</td>
+                              <td><code>{p.contact_number}</code></td>
+                              <td>
+                                <span className="pill-tag role-patient">
+                                  {p.blood_group}
+                                </span>
+                              </td>
+                              <td>{p.address}</td>
+                              <td>
+                                {bedReq?.status === "Approved" ? (
+                                  <span className="status-tag completed">
+                                    🛏️ Bed {bedReq.assigned_bed_number}
+                                  </span>
+                                ) : bedReq?.status === "Pending" ? (
+                                  <span className="status-tag waiting">
+                                    ⏳ Requested ({bedReq.preferred_ward || "Ward"})
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    className="action-btn"
+                                    style={{ background: "#ede9fe", color: "#5b21b6", border: "1px solid #ddd6fe" }}
+                                    onClick={() => openBedRequestModal(p.patient_name)}
+                                  >
+                                    🛏️ Assign Bed
+                                  </button>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })
                       )}
                     </tbody>
                   </table>
@@ -970,6 +1518,126 @@ export const DoctorDashboard: React.FC = () => {
           )}
         </main>
       </div>
+
+      {/* Request Bed Allocation Modal (Doctor -> Reception Approval) */}
+      {bedModalPatient && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="bed-req-modal-title"
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && !isSubmittingBedReq) setBedModalPatient(null);
+          }}
+          onClick={() => !isSubmittingBedReq && setBedModalPatient(null)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "16px",
+            zIndex: 1000,
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "var(--bg-card)",
+              border: "1px solid var(--border-color)",
+              borderRadius: "14px",
+              padding: "24px",
+              width: "100%",
+              maxWidth: "460px",
+              boxShadow: "0 20px 45px rgba(15, 23, 42, 0.22)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "14px" }}>
+              <h3 id="bed-req-modal-title" style={{ margin: 0 }}>🛏️ Request Bed Allocation</h3>
+              <button
+                type="button"
+                onClick={() => setBedModalPatient(null)}
+                disabled={isSubmittingBedReq}
+                style={{ background: "transparent", border: "none", fontSize: "18px", cursor: "pointer", color: "var(--text-muted)" }}
+              >
+                ✕
+              </button>
+            </div>
+
+            <p style={{ marginTop: 0, fontSize: "13.5px", color: "var(--text-muted)" }}>
+              Request a bed for <strong>{bedModalPatient.name}</strong>. Reception will approve and assign an available bed.
+            </p>
+
+            {bedReqError && (
+              <div role="alert" style={{ background: "var(--danger-bg)", color: "var(--danger-text)", border: "1px solid var(--danger-border)", padding: "10px 12px", borderRadius: "8px", marginBottom: "12px", fontSize: "13px" }}>
+                ⚠️ {bedReqError}
+              </div>
+            )}
+
+            <form onSubmit={handleSubmitBedRequest} className="prescription-form">
+              <div className="form-group">
+                <label htmlFor="bed-req-ward">Preferred Ward / Department</label>
+                <select
+                  id="bed-req-ward"
+                  value={bedWard}
+                  onChange={(e) => setBedWard(e.target.value)}
+                  disabled={isSubmittingBedReq}
+                >
+                  <option value="General Ward A">General Ward A (General Medicine)</option>
+                  <option value="ICU Wing">ICU Wing (Critical Care)</option>
+                  <option value="Cardiology Ward">Cardiology Ward (Cardiology)</option>
+                  <option value="Pediatrics Ward">Pediatrics Ward (Pediatrics)</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="bed-req-priority">Admission Priority</label>
+                <select
+                  id="bed-req-priority"
+                  value={bedPriority}
+                  onChange={(e) => setBedPriority(e.target.value as "Normal" | "Urgent" | "Critical")}
+                  disabled={isSubmittingBedReq}
+                >
+                  <option value="Normal">Normal Admission</option>
+                  <option value="Urgent">Urgent</option>
+                  <option value="Critical">Critical / Emergency</option>
+                </select>
+              </div>
+
+              <div className="form-group">
+                <label htmlFor="bed-req-reason">Clinical Reason / Notes</label>
+                <textarea
+                  id="bed-req-reason"
+                  rows={3}
+                  placeholder="e.g. Post-OPD observation, IV fluids & cardiac monitoring"
+                  value={bedReason}
+                  onChange={(e) => setBedReason(e.target.value)}
+                  disabled={isSubmittingBedReq}
+                />
+              </div>
+
+              <div style={{ display: "flex", gap: "10px", justifyContent: "flex-end", marginTop: "6px" }}>
+                <button
+                  type="button"
+                  className="action-btn"
+                  style={{ background: "var(--bg-subtle)", color: "var(--text-primary)", border: "1px solid var(--border-input)" }}
+                  onClick={() => setBedModalPatient(null)}
+                  disabled={isSubmittingBedReq}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="submit-presc-btn"
+                  disabled={isSubmittingBedReq}
+                >
+                  {isSubmittingBedReq ? "Sending..." : "Send Bed Request to Reception"}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

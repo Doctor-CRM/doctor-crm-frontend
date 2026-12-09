@@ -13,7 +13,13 @@ export const useLoginMutation = () => {
       const token = data.token;
       const jwtPayload = token ? decodeJwtPayload(token) : null;
       const rawUser: Partial<User> = data.user || data.data || {};
-      const anyData = data as unknown as Record<string, any>;
+      const anyData = data as unknown as {
+        username?: string;
+        role?: string;
+        name?: string;
+        email?: string;
+        id?: number | string;
+      };
 
       const resolvedUsername =
         rawUser.username ||

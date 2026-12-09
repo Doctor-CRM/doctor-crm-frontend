@@ -13,7 +13,9 @@ import type {
   RoleUser,
   ChangeUsernamePayload,
   ChangeUsernameResponse,
+  ChangePasswordPayload,
 } from "../types/admin";
+import type { SignupPayload, SignupResponse } from "../types/auth";
 
 export const adminService = {
   /**
@@ -36,20 +38,46 @@ export const adminService = {
   },
 
   /**
+   * Create a new user account with any role (Admin Only)
+   * Endpoint: POST /api/v1/users/create (fallback: /api/v1/user/create)
+   */
+  createUserByAdmin: async (payload: SignupPayload): Promise<SignupResponse> => {
+    const normalizedRole =
+      payload.role === "receptionist" ? "recipient" : payload.role || "patient";
+    const body = { ...payload, role: normalizedRole };
+    try {
+      const response = await api.post<SignupResponse>("/api/v1/users/create", body);
+      return response.data;
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 404 || status === 405) {
+        const response = await api.post<SignupResponse>("/api/v1/user/create", body);
+        return response.data;
+      }
+      throw err;
+    }
+  },
+
+  /**
    * Update user details, role, status & action (Admin Only)
    * Endpoint: POST /api/v1/user/update (fallback: /api/v1/users/update)
    */
   updateUser: async (payload: UpdateUserPayload): Promise<UpdateUserResponse> => {
+    const canonicalRole =
+      payload.role === "receptionist" || payload.role === "reception"
+        ? "recipient"
+        : payload.role;
+    const normalizedPayload = { ...payload, role: canonicalRole };
     try {
       const response = await api.post<UpdateUserResponse>(
         "/api/v1/user/update",
-        payload
+        normalizedPayload
       );
       return response.data;
     } catch {
       const response = await api.post<UpdateUserResponse>(
         "/api/v1/users/update",
-        payload
+        normalizedPayload
       );
       return response.data;
     }
@@ -61,7 +89,7 @@ export const adminService = {
    */
   getDoctorData: async (userId?: number | string): Promise<DoctorProfile[]> => {
     const params = userId ? { user_id: userId } : {};
-    let rawData: GetDoctorDataResponse | null = null;
+    let rawData: GetDoctorDataResponse | null;
 
     try {
       const response = await api.get<GetDoctorDataResponse>("/api/v1/doctor/data", { params });
@@ -127,7 +155,7 @@ export const adminService = {
    */
   getPatientData: async (userId?: number | string): Promise<PatientProfile[]> => {
     const params = userId ? { user_id: userId } : {};
-    let rawData: GetPatientDataResponse | null = null;
+    let rawData: GetPatientDataResponse | null;
 
     try {
       const response = await api.get<GetPatientDataResponse>("/api/v1/patient/data", { params });
@@ -315,6 +343,65 @@ export const adminService = {
           action: "activate",
         });
         return { message: fallbackRes.message || "Username updated successfully" };
+      }
+      throw err;
+    }
+  },
+
+  /**
+   * 4b. Change User Password (Admin Only)
+   * Endpoint: POST /api/v1/users/changepassword (fallback: /api/v1/user/changepassword)
+   */
+  changePassword: async (
+    payload: ChangePasswordPayload
+  ): Promise<{ status?: string; message?: string }> => {
+    try {
+      const response = await api.post<{ status?: string; message?: string }>(
+        "/api/v1/users/changepassword",
+        payload
+      );
+      return response.data;
+    } catch (err: unknown) {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 404 || status === 405) {
+        const response = await api.post<{ status?: string; message?: string }>(
+          "/api/v1/user/changepassword",
+          payload
+        );
+        return response.data;
+      }
+      throw err;
+    }
+  },
+
+  /**
+   * 5. Delete User (Admin Only)
+   * Endpoint: DELETE /api/v1/users/:id (fallback: /api/v1/user/:id, POST /api/v1/users/delete)
+   */
+  deleteUser: async (
+    userId: number | string,
+    username?: string
+  ): Promise<{ status?: string; message?: string }> => {
+    try {
+      const response = await api.delete<{ status?: string; message?: string }>(
+        `/api/v1/users/${userId}`
+      );
+      return response.data;
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { status?: number } };
+      if (axiosErr?.response?.status === 404 || axiosErr?.response?.status === 405) {
+        try {
+          const response = await api.delete<{ status?: string; message?: string }>(
+            `/api/v1/user/${userId}`
+          );
+          return response.data;
+        } catch {
+          const response = await api.post<{ status?: string; message?: string }>(
+            "/api/v1/users/delete",
+            { id: userId, user_id: userId, username }
+          );
+          return response.data;
+        }
       }
       throw err;
     }

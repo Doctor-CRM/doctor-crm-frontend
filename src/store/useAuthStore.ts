@@ -7,13 +7,14 @@ interface AuthState {
   token: string | null;
   isAuthenticated: boolean;
   setAuth: (token: string, user?: User) => void;
+  syncSession: (user: User, token?: string) => void;
   updateUsername: (newUsername: string) => void;
   logout: () => void;
 }
 
 export const useAuthStore = create<AuthState>()(
   persist(
-    (set) => ({
+    (set, get) => ({
       user: null,
       token: null,
       isAuthenticated: false,
@@ -22,10 +23,30 @@ export const useAuthStore = create<AuthState>()(
         if (user?.username) {
           localStorage.setItem("logged_in_username", user.username);
         }
+        if (user?.name) {
+          localStorage.setItem("logged_in_name", user.name);
+        }
         set({
           token,
           user: user || null,
           isAuthenticated: true,
+        });
+      },
+      syncSession: (user: User, token?: string) => {
+        const activeToken = token || get().token || localStorage.getItem("auth_token");
+        if (token) {
+          localStorage.setItem("auth_token", token);
+        }
+        if (user?.username) {
+          localStorage.setItem("logged_in_username", user.username);
+        }
+        if (user?.name) {
+          localStorage.setItem("logged_in_name", user.name);
+        }
+        set({
+          token: activeToken || null,
+          user,
+          isAuthenticated: Boolean(activeToken),
         });
       },
       updateUsername: (newUsername: string) => {
@@ -40,6 +61,7 @@ export const useAuthStore = create<AuthState>()(
       logout: () => {
         localStorage.removeItem("auth_token");
         localStorage.removeItem("logged_in_username");
+        localStorage.removeItem("logged_in_name");
         set({
           token: null,
           user: null,

@@ -1,4 +1,5 @@
-import api from "./api";
+import axios from "axios";
+import api, { getApiErrorMessage } from "./api";
 
 export interface AppointmentRecord {
   ID?: number;
@@ -27,27 +28,53 @@ export interface CreateAppointmentPayload {
   type?: string;
 }
 
+export interface PrescriptionLineItem {
+  medicine: string;
+  dosage: string;
+  frequency: string;
+  duration: string;
+  instructions: string;
+}
+
 export interface PrescriptionRecord {
   ID?: number;
   rx_id: string;
   patient_username?: string;
   patient_name: string;
+  patient_age?: number;
+  patient_gender?: string;
   doctor_username?: string;
   doctor_name: string;
+  doctor_speciality?: string;
+  chief_complaints?: string;
+  diagnosis?: string;
+  lab_tests?: string;
+  vitals_summary?: string;
   medicines: string;
   dosage: string;
+  items_json?: string;
   notes?: string;
+  follow_up_date?: string;
   prescribed_date: string;
 }
 
 export interface CreatePrescriptionPayload {
   patient_username?: string;
   patient_name: string;
+  patient_age?: number;
+  patient_gender?: string;
   doctor_username?: string;
   doctor_name?: string;
-  medicines: string;
+  doctor_speciality?: string;
+  chief_complaints?: string;
+  diagnosis?: string;
+  lab_tests?: string;
+  vitals_summary?: string;
+  medicines?: string;
   dosage?: string;
+  items?: PrescriptionLineItem[];
   notes?: string;
+  follow_up_date?: string;
 }
 
 export interface OPDTokenRecord {
@@ -118,28 +145,57 @@ export interface CreateCasePayload {
   patient_status?: string;
 }
 
+export interface InvoiceLineItem {
+  name: string;
+  qty: number;
+  unit_price: number;
+  amount?: number;
+}
+
 export interface InvoiceRecord {
   ID?: number;
   invoice_no: string;
+  appointment_ref?: string;
   patient_username?: string;
   patient_name: string;
+  patient_age?: number;
+  patient_gender?: string;
+  patient_phone?: string;
   doctor_name?: string;
+  department?: string;
   description: string;
   consultation_fee: number;
   lab_charges: number;
+  medicine_charges?: number;
+  room_charges?: number;
+  sub_total?: number;
+  discount?: number;
+  tax_percent?: number;
+  tax_amount?: number;
   total_amount: number;
+  items_json?: string;
   payment_status: "Pending" | "Paid";
   payment_method: string;
   billing_date: string;
 }
 
 export interface CreateInvoicePayload {
+  appointment_ref?: string;
   patient_username?: string;
   patient_name: string;
+  patient_age?: number;
+  patient_gender?: string;
+  patient_phone?: string;
   doctor_name?: string;
+  department?: string;
   description?: string;
   consultation_fee: number;
   lab_charges?: number;
+  medicine_charges?: number;
+  room_charges?: number;
+  discount?: number;
+  tax_percent?: number;
+  items?: InvoiceLineItem[];
   payment_method?: string;
   payment_status?: "Pending" | "Paid";
 }
@@ -169,6 +225,30 @@ export interface BedWardRecord {
   patient_name?: string;
 }
 
+export interface BedRequestRecord {
+  ID?: number;
+  CreatedAt?: string;
+  request_id: string;
+  patient_username?: string;
+  patient_name: string;
+  requested_by_doctor: string;
+  preferred_ward?: string;
+  priority: "Normal" | "Urgent" | "Critical";
+  reason?: string;
+  status: "Pending" | "Approved" | "Rejected";
+  assigned_bed_number?: string;
+  approved_by?: string;
+}
+
+export interface CreateBedRequestPayload {
+  patient_username?: string;
+  patient_name: string;
+  requested_by_doctor?: string;
+  preferred_ward?: string;
+  priority?: "Normal" | "Urgent" | "Critical";
+  reason?: string;
+}
+
 export interface MedicineRecord {
   ID?: number;
   name: string;
@@ -177,6 +257,11 @@ export interface MedicineRecord {
   unit_price: number;
   expiry_date: string;
   supplier: string;
+}
+
+export interface MedicineSearchResult extends MedicineRecord {
+  available: boolean;
+  stock_status: "In Stock" | "Low Stock" | "Out of Stock";
 }
 
 export interface FeedbackRecord {
@@ -189,6 +274,70 @@ export interface FeedbackRecord {
   rating: number;
   comment: string;
 }
+
+const fetchPdfBlob = async (endpoint: string): Promise<Blob> => {
+  try {
+    const response = await api.get<Blob>(endpoint, { responseType: "blob" });
+    return new Blob([response.data], { type: "application/pdf" });
+  } catch (err) {
+    if (axios.isAxiosError(err) && err.response?.data instanceof Blob) {
+      try {
+        const text = await err.response.data.text();
+        const parsed = JSON.parse(text) as { message?: string; error?: string };
+        if (parsed.message || parsed.error) {
+          throw new Error(parsed.message || parsed.error, { cause: err });
+        }
+      } catch (parseErr) {
+        if (parseErr instanceof Error && parseErr.message && !(parseErr instanceof SyntaxError)) {
+          throw parseErr;
+        }
+      }
+    }
+    throw new Error(getApiErrorMessage(err), { cause: err });
+  }
+};
+
+const triggerPdfDownload = async (endpoint: string, filename: string): Promise<void> => {
+  const blob = await fetchPdfBlob(endpoint);
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+};
+
+const triggerPdfPrint = async (endpoint: string): Promise<void> => {
+  const blob = await fetchPdfBlob(endpoint);
+  const blobUrl = URL.createObjectURL(blob);
+  const printWindow = window.open(blobUrl, "_blank", "noopener");
+  if (printWindow) {
+    printWindow.addEventListener("load", () => {
+      try {
+        printWindow.focus();
+        printWindow.print();
+      } catch {
+        // Browser PDF viewer handles print shortcut if cross-frame blocked
+      }
+    });
+  } else {
+    const iframe = document.createElement("iframe");
+    iframe.style.position = "fixed";
+    iframe.style.width = "0";
+    iframe.style.height = "0";
+    iframe.style.border = "0";
+    iframe.src = blobUrl;
+    document.body.appendChild(iframe);
+    iframe.onload = () => {
+      iframe.contentWindow?.focus();
+      iframe.contentWindow?.print();
+    };
+    setTimeout(() => iframe.remove(), 60000);
+  }
+  setTimeout(() => URL.revokeObjectURL(blobUrl), 60000);
+};
 
 export const crmService = {
   getAppointments: async (params?: { patient_username?: string; doctor_name?: string }): Promise<AppointmentRecord[]> => {
@@ -285,12 +434,37 @@ export const crmService = {
     return response.data.data;
   },
 
-  markInvoicePaid: async (idOrNo: string | number, paymentMethod = "UPI"): Promise<InvoiceRecord> => {
+  markInvoicePaid: async (idOrNo: string | number, paymentMethod = "Cash"): Promise<InvoiceRecord> => {
     const response = await api.patch<{ data: InvoiceRecord }>(`/api/v1/invoices/${idOrNo}/pay`, {
       payment_method: paymentMethod,
     });
     return response.data.data;
   },
+
+  updateInvoicePaymentMethod: async (idOrNo: string | number, paymentMethod: string): Promise<InvoiceRecord> => {
+    const response = await api.patch<{ data: InvoiceRecord }>(`/api/v1/invoices/${idOrNo}/payment-method`, {
+      payment_method: paymentMethod,
+    });
+    return response.data.data;
+  },
+
+  downloadInvoicePDF: (idOrNo: string | number): Promise<void> =>
+    triggerPdfDownload(
+      `/api/v1/invoices/${encodeURIComponent(String(idOrNo))}/pdf`,
+      `Invoice-${idOrNo}.pdf`
+    ),
+
+  printInvoicePDF: (idOrNo: string | number): Promise<void> =>
+    triggerPdfPrint(`/api/v1/invoices/${encodeURIComponent(String(idOrNo))}/pdf?inline=1`),
+
+  downloadPrescriptionPDF: (idOrRxId: string | number): Promise<void> =>
+    triggerPdfDownload(
+      `/api/v1/prescriptions/${encodeURIComponent(String(idOrRxId))}/pdf`,
+      `Prescription-${idOrRxId}.pdf`
+    ),
+
+  printPrescriptionPDF: (idOrRxId: string | number): Promise<void> =>
+    triggerPdfPrint(`/api/v1/prescriptions/${encodeURIComponent(String(idOrRxId))}/pdf?inline=1`),
 
   getBeds: async (): Promise<BedWardRecord[]> => {
     const response = await api.get<{ data: BedWardRecord[] }>("/api/v1/beds");
@@ -307,8 +481,47 @@ export const crmService = {
     return response.data.data;
   },
 
-  getMedicines: async (): Promise<MedicineRecord[]> => {
-    const response = await api.get<{ data: MedicineRecord[] }>("/api/v1/medicines");
+  getBedRequests: async (status?: string): Promise<BedRequestRecord[]> => {
+    const response = await api.get<{ data: BedRequestRecord[] }>("/api/v1/bed-requests", {
+      params: status ? { status } : undefined,
+    });
+    return response.data?.data || [];
+  },
+
+  createBedRequest: async (payload: CreateBedRequestPayload): Promise<BedRequestRecord> => {
+    const response = await api.post<{ data: BedRequestRecord }>("/api/v1/bed-requests", payload);
+    return response.data.data;
+  },
+
+  approveBedRequest: async (
+    idOrReqId: string | number,
+    bedNumber: string
+  ): Promise<{ request: BedRequestRecord; bed: BedWardRecord }> => {
+    const response = await api.patch<{ data: { request: BedRequestRecord; bed: BedWardRecord } }>(
+      `/api/v1/bed-requests/${encodeURIComponent(String(idOrReqId))}/approve`,
+      { bed_number: bedNumber }
+    );
+    return response.data.data;
+  },
+
+  rejectBedRequest: async (idOrReqId: string | number): Promise<BedRequestRecord> => {
+    const response = await api.patch<{ data: BedRequestRecord }>(
+      `/api/v1/bed-requests/${encodeURIComponent(String(idOrReqId))}/reject`
+    );
+    return response.data.data;
+  },
+
+  getMedicines: async (q?: string): Promise<MedicineRecord[]> => {
+    const response = await api.get<{ data: MedicineRecord[] }>("/api/v1/medicines", {
+      params: q ? { q } : undefined,
+    });
+    return response.data?.data || [];
+  },
+
+  searchMedicines: async (query: string): Promise<MedicineSearchResult[]> => {
+    const response = await api.get<{ data: MedicineSearchResult[] }>("/api/v1/medicines/search", {
+      params: query.trim() ? { q: query.trim() } : undefined,
+    });
     return response.data?.data || [];
   },
 
@@ -321,6 +534,14 @@ export const crmService = {
     supplier: string;
   }): Promise<MedicineRecord> => {
     const response = await api.post<{ data: MedicineRecord }>("/api/v1/medicines", payload);
+    return response.data.data;
+  },
+
+  updateMedicine: async (
+    id: number | string,
+    payload: Partial<Omit<MedicineRecord, "ID">>
+  ): Promise<MedicineRecord> => {
+    const response = await api.patch<{ data: MedicineRecord }>(`/api/v1/medicines/${id}`, payload);
     return response.data.data;
   },
 

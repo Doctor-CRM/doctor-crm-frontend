@@ -61,9 +61,46 @@ export const getEffectiveUsername = (
 };
 
 /**
+ * Extract active display name reliably from User object, stored auth, or username fallback
+ */
+export const getEffectiveDisplayName = (
+  user?: { username?: string; name?: string; role?: string } | null
+): string => {
+  if (user?.name && user.name.trim()) {
+    return user.name.trim();
+  }
+  if (typeof window !== "undefined") {
+    const storedName = localStorage.getItem("logged_in_name");
+    if (storedName && storedName.trim()) {
+      return storedName.trim();
+    }
+  }
+  return getEffectiveUsername(user);
+};
+
+export interface JwtPayloadData {
+  username?: string;
+  preferred_username?: string;
+  sub?: string;
+  role?: string;
+  roles?: string[];
+  name?: string;
+  email?: string;
+  id?: number | string;
+  userId?: number | string;
+  exp?: number;
+  iat?: number;
+  user?: {
+    username?: string;
+    role?: string;
+    name?: string;
+  };
+}
+
+/**
  * Safely parse base64 JWT payload in browser environment
  */
-export function decodeJwtPayload(token: string): Record<string, any> | null {
+export function decodeJwtPayload(token: string): JwtPayloadData | null {
   try {
     const parts = token.split(".");
     if (parts.length < 2) return null;
@@ -75,7 +112,7 @@ export function decodeJwtPayload(token: string): Record<string, any> | null {
         .map((c) => "%" + ("00" + c.charCodeAt(0).toString(16)).slice(-2))
         .join("")
     );
-    return JSON.parse(jsonPayload);
+    return JSON.parse(jsonPayload) as JwtPayloadData;
   } catch {
     return null;
   }

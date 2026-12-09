@@ -11,14 +11,13 @@ interface FormErrors {
   name?: string;
   email?: string;
   password?: string;
-  role?: string;
 }
 
 function Signup() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
-  const [role, setRole] = useState<UserRole | "">("");
+  const role: UserRole = "patient";
   const [showPassword, setShowPassword] = useState(false);
 
   const [generatedUsername, setGeneratedUsername] = useState("");
@@ -48,10 +47,6 @@ function Signup() {
       errors.password = "Password is required";
     } else if (password.length < 6) {
       errors.password = "Password must be at least 6 characters";
-    }
-
-    if (!role) {
-      errors.role = "Please select a role";
     }
 
     setFormErrors(errors);
@@ -116,7 +111,7 @@ function Signup() {
           </div>
 
           <p className="login-message">
-            Please use this generated username to sign in to your account.
+            Use this username to sign in as a <strong>Patient</strong>. If you are a Doctor or Receptionist, ask your Hospital Admin to change your role after signing up.
           </p>
 
           <Link to="/login" className="login-button-link">
@@ -139,8 +134,8 @@ function Signup() {
         </div>
 
         <div className="signup-heading">
-          <h1>Create Account</h1>
-          <p>Register yourself to get started</p>
+          <h1>Create Account (Patient)</h1>
+          <p>All self-registered users start as Patient by default. Hospital Admin assigns Doctor, Receptionist &amp; Admin portals.</p>
         </div>
 
         {/* Global Error Banner */}
@@ -228,30 +223,21 @@ function Signup() {
             )}
           </div>
 
-          <div className="form-group">
-            <label htmlFor="role">Role</label>
-            <select
-              id="role"
-              value={role}
-              onChange={(e) => {
-                setRole(e.target.value as UserRole);
-                if (formErrors.role) {
-                  setFormErrors((prev) => ({ ...prev, role: undefined }));
-                }
-              }}
-              className={formErrors.role ? "input-error" : ""}
-              disabled={signupMutation.isPending}
-            >
-              <option value="" disabled>
-                Select your role
-              </option>
-              <option value="doctor">Doctor</option>
-              <option value="patient">Patient</option>
-              <option value="receptionist">Receptionist</option>
-            </select>
-            {formErrors.role && (
-              <span className="field-error">{formErrors.role}</span>
-            )}
+          <div
+            style={{
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "space-between",
+              padding: "10px 14px",
+              borderRadius: "10px",
+              background: "var(--bg-subtle)",
+              border: "1px solid var(--border-color)",
+              marginBottom: "18px",
+              fontSize: "13.5px",
+            }}
+          >
+            <span style={{ color: "var(--text-muted)", fontWeight: 600 }}>Account Type</span>
+            <strong style={{ color: "var(--primary-color)" }}>🏥 Patient</strong>
           </div>
 
           <button
